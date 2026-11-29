@@ -1,4 +1,5 @@
 # Career Counsellor — by WAECS (WAE Consultancy Services)
+# counsellor-agent.netlify.app  (Deployed link)
 
 An AI career-counselling **agent** for school students choosing a UG course, graduates choosing PG study, and working professionals planning a move. It runs the full counselling workflow of the WAECS *Career Counsellor Agent* specification:
 
