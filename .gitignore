@@ -44,3 +44,16 @@ Thumbs.db
 .idea/
 .vscode/
 .vercel
+
+
+
+# Netlify generated files
+.netlify/
+
+# Next.js generated files
+.next/
+
+# Environment variables
+.env
+.env.local
+.env.*.local
