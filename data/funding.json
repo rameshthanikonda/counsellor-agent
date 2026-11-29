@@ -1,0 +1,94 @@
+{
+  "version": "2026.11.1",
+  "note": "Eligibility thresholds and amounts change yearly; always confirm on the official portal.",
+  "schemes": [
+    {
+      "id": "pm-usp-csss",
+      "name": "PM-USP Central Sector Scholarship (CSSS)",
+      "audience": [
+        "UG",
+        "PG"
+      ],
+      "fitFor": "Above the 80th percentile in your Class 12 board, family income up to \u20b94.5 lakh/year, regular UG/PG course",
+      "coverage": "\u20b912,000/year (UG years 1\u20133), \u20b920,000/year later years / PG",
+      "source": "scholarships.gov.in"
+    },
+    {
+      "id": "pm-vidyalaxmi",
+      "name": "PM-Vidyalaxmi Education Loan Scheme",
+      "audience": [
+        "UG",
+        "PG"
+      ],
+      "fitFor": "Admission to a notified quality higher-education institution",
+      "coverage": "Collateral-free, guarantor-free loans; interest subvention for family income up to \u20b98 lakh (conditions apply)",
+      "source": "pmvidyalaxmi.co.in"
+    },
+    {
+      "id": "state-postmatric",
+      "name": "State post-matric / fee-reimbursement scholarships",
+      "audience": [
+        "UG",
+        "PG"
+      ],
+      "fitFor": "Domicile and category/income criteria of your state (e.g. MahaDBT, TS/AP ePASS, Karnataka SSP)",
+      "coverage": "Partial to full tuition reimbursement",
+      "source": "Your state scholarship portal / scholarships.gov.in"
+    },
+    {
+      "id": "aicte-pragati-saksham",
+      "name": "AICTE Pragati (girls) / Saksham (specially-abled) Scholarships",
+      "audience": [
+        "UG",
+        "PG"
+      ],
+      "targetMatch": "engineer|b\\.tech|b\\.e|technical|architecture|pharm",
+      "fitFor": "Students in AICTE-approved technical programmes, family income up to \u20b98 lakh/year",
+      "coverage": "\u20b950,000/year",
+      "source": "aicte-india.org"
+    },
+    {
+      "id": "inspire-she",
+      "name": "INSPIRE-SHE (DST)",
+      "audience": [
+        "UG"
+      ],
+      "targetMatch": "science|research|bs-ms|b\\.sc",
+      "fitFor": "Top 1% in Class 12 board (or top JEE/NEET ranks) pursuing natural/basic sciences",
+      "coverage": "\u20b980,000/year (scholarship + mentorship grant)",
+      "source": "online-inspire.gov.in"
+    },
+    {
+      "id": "institute-waivers",
+      "name": "Institute merit-cum-means waivers",
+      "audience": [
+        "UG",
+        "PG"
+      ],
+      "fitFor": "Most IITs, NITs, IIMs, NLUs and private universities offer income- or merit-based fee waivers",
+      "coverage": "25% \u2013 100% tuition waiver",
+      "source": "The institute's financial-aid page"
+    },
+    {
+      "id": "employer-sponsorship",
+      "name": "Employer education sponsorship / tuition reimbursement",
+      "audience": [
+        "PROFESSIONAL"
+      ],
+      "fitFor": "Working professionals in organisations with learning budgets",
+      "coverage": "Partial or full course fees, often with a service bond",
+      "source": "Your HR / L&D policy"
+    },
+    {
+      "id": "sec-80e",
+      "name": "Education loan with Section 80E tax deduction",
+      "audience": [
+        "PROFESSIONAL",
+        "PG"
+      ],
+      "fitFor": "Professionals financing an MBA, MS or certification",
+      "coverage": "Interest on the loan is deductible for up to 8 years under the Income Tax Act",
+      "source": "incometax.gov.in"
+    }
+  ]
+}

@@ -1,0 +1,146 @@
+{
+  "version": "2026.11.1",
+  "languages": [
+    "English",
+    "Hindi",
+    "Telugu",
+    "Tamil",
+    "Kannada",
+    "Marathi",
+    "Bengali",
+    "Malayalam",
+    "Gujarati"
+  ],
+  "starters": [
+    {
+      "id": "ug",
+      "title": "Choose my degree after 12th",
+      "desc": "Compare courses on fees, eligibility, exams and outcomes",
+      "icon": "graduation",
+      "prompt": "I just finished 12th grade and want help choosing the right undergraduate degree. Compare my best options on fees, eligibility, entrance exams and outcomes."
+    },
+    {
+      "id": "pg",
+      "title": "Master's, MBA or a job?",
+      "desc": "Weigh ROI, entrance exams and timing",
+      "icon": "briefcase",
+      "prompt": "I'm a graduate deciding between a master's, an MBA or starting work. Help me weigh ROI, entrance exams and timing for my situation."
+    },
+    {
+      "id": "switch",
+      "title": "Switch my career",
+      "desc": "A realistic 12-month transition plan",
+      "icon": "compass",
+      "prompt": "I'm working and want to move into a better-fitting role. Assess my profile and build a realistic 12-month transition plan."
+    },
+    {
+      "id": "assess",
+      "title": "Discover my strengths",
+      "desc": "Interest, aptitude and personality assessment",
+      "icon": "sparkles",
+      "prompt": "/assess"
+    }
+  ],
+  "slashCommands": [
+    {
+      "cmd": "/assess",
+      "desc": "Take the interest, aptitude & personality assessment"
+    },
+    {
+      "cmd": "/compare",
+      "desc": "Compare courses or roles, e.g. /compare MBBS vs BDS"
+    },
+    {
+      "cmd": "/roadmap",
+      "desc": "Build your personalised 12-month career path"
+    },
+    {
+      "cmd": "/skillgap",
+      "desc": "Find missing skills for a target course or role"
+    },
+    {
+      "cmd": "/scholarships",
+      "desc": "Find scholarships and education loans"
+    },
+    {
+      "cmd": "/exams",
+      "desc": "Entrance exams, typical windows and prep phases"
+    },
+    {
+      "cmd": "/report",
+      "desc": "Create your counselling report for counsellor review"
+    }
+  ],
+  "assessCommandPattern": "^(/assess\\b|start (with )?my (interactive )?(career assessment|interest, aptitude (&|and) personality psychometric assessment))",
+  "automationTemplates": [
+    {
+      "id": "weekly-checkin",
+      "title": "Sunday progress check-in",
+      "desc": "Every Sunday evening: what you finished, what's slipping, and your top 3 tasks for next week.",
+      "icon": "calendar-check",
+      "requires": "plan",
+      "prompt": "Run my weekly check-in. Look at my 12-month plan and the tasks I have ticked, tell me honestly what is on track and what is slipping, and give me the three most important tasks for the coming week with a rough time budget for each. Keep it under 200 words.",
+      "schedule": {
+        "freq": "weekly",
+        "weekday": 0,
+        "hour": 18,
+        "minute": 0
+      }
+    },
+    {
+      "id": "exam-coach",
+      "title": "Weekly exam preparation",
+      "desc": "Every Monday morning: this week's focus based on days left to your exam and your weak areas.",
+      "icon": "timer",
+      "requires": "exam",
+      "prompt": "Act as my exam coach for this week. Using the days left before my next exam in my plan and my assessment results, give me this week's preparation focus: subjects and chapters to prioritise, one mock-test target, and one habit to fix. Keep it under 180 words.",
+      "schedule": {
+        "freq": "weekly",
+        "weekday": 1,
+        "hour": 7,
+        "minute": 0
+      }
+    },
+    {
+      "id": "funding-watch",
+      "title": "Scholarship & deadline reminder",
+      "desc": "On the 1st of each month: scholarships, loans and application deadlines that fit you.",
+      "icon": "wallet",
+      "requires": "profile",
+      "prompt": "Do my monthly scholarship and deadline watch. Using my profile, budget and shortlisted options, list the scholarships, education loans and application deadlines relevant to me this month and next, with eligibility in one line each and the official site to verify. Use web search if it is available.",
+      "schedule": {
+        "freq": "monthly",
+        "day": 1,
+        "hour": 9,
+        "minute": 0
+      }
+    },
+    {
+      "id": "shortlist-recheck",
+      "title": "Monthly options review",
+      "desc": "Mid-month: re-checks your shortlisted courses against your latest profile.",
+      "icon": "refresh",
+      "requires": "shortlist",
+      "prompt": "Re-check my shortlisted options against my latest profile, budget and assessment. Tell me if the ranking should change, flag any option that no longer fits, and suggest one option I haven't considered. Keep it under 200 words.",
+      "schedule": {
+        "freq": "monthly",
+        "day": 15,
+        "hour": 18,
+        "minute": 0
+      }
+    },
+    {
+      "id": "daily-nudge",
+      "title": "Daily study reminder",
+      "desc": "Every morning: one focused task for today from your plan.",
+      "icon": "sunrise",
+      "requires": "plan",
+      "prompt": "Give me today's single most important task from my current quarter of the plan, why it matters, and how to finish it in under 2 hours. Three short sentences, warm and direct.",
+      "schedule": {
+        "freq": "daily",
+        "hour": 7,
+        "minute": 30
+      }
+    }
+  ]
+}

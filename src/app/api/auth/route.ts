@@ -1,20 +1,24 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
   AuthUser,
-  getAdminSupabase,
+  clearLoginFailures,
   hashPassword,
+  loginLocked,
+  recordLoginFailure,
   logUserActivity,
-  markUsersTableUnavailable,
+  roleForEmail,
   SESSION_COOKIE_NAME,
   signSessionToken,
+  verifyFirebaseIdToken,
   verifyPassword,
   verifySessionToken,
-} from "@/lib/auth";
-import { checkRateLimit, getClientIp, isValidEmail, sanitizeText } from "@/lib/security";
+} from "@/lib/server/auth";
+import { checkRateLimit, getClientIp, isValidEmail, sanitizeText } from "@/lib/server/security";
+import { getUser, logSecurityEvent, saveUser } from "@/lib/server/store";
 
 function attachSessionCookie(res: NextResponse, user: AuthUser) {
-  const token = signSessionToken(user);
-  res.cookies.set(SESSION_COOKIE_NAME, token, {
+  res.cookies.set(SESSION_COOKIE_NAME, signSessionToken(user), {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
@@ -24,171 +28,127 @@ function attachSessionCookie(res: NextResponse, user: AuthUser) {
   return res;
 }
 
+const fail = (status: number, error: string, message: string) => NextResponse.json({ error, message }, { status });
+
 export async function GET(req: NextRequest) {
-  const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
-  const user = verifySessionToken(token);
+  const user = verifySessionToken(req.cookies.get(SESSION_COOKIE_NAME)?.value);
   return NextResponse.json({ user });
 }
 
 export async function POST(req: NextRequest) {
   const rl = checkRateLimit(`auth:${getClientIp(req.headers)}`, 20, 60_000);
-  if (!rl.allowed) {
-    return NextResponse.json(
-      { error: "RATE_LIMITED", message: "Too many login attempts. Please wait a minute." },
-      { status: 429 }
-    );
+  if (!rl.allowed) return fail(429, "RATE_LIMITED", "Too many sign-in attempts. Please wait a minute.");
+
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return fail(400, "INVALID_REQUEST", "Unable to read the sign-in request.");
   }
+  const mode = String(body?.mode || "credentials");
 
   try {
-    const body = await req.json();
-    const mode = String(body?.mode || "credentials");
-    const supabase = getAdminSupabase();
-
+    /* ---------- Guest ---------- */
     if (mode === "guest") {
-      const user: AuthUser = {
-        id: `guest-${Date.now()}`,
-        name: "Guest User",
-        role: "USER",
-        provider: "guest",
-      };
-      await logUserActivity(user.id, "LOGIN_GUEST", { name: user.name });
+      const user: AuthUser = { id: `guest-${crypto.randomUUID()}`, name: "Guest", role: "USER", provider: "guest" };
       return attachSessionCookie(NextResponse.json({ user }), user);
     }
 
-    if (mode === "gmail") {
-      const rawEmail = sanitizeText(body?.email, 120).trim().toLowerCase();
-      if (!rawEmail || !isValidEmail(rawEmail)) {
-        return NextResponse.json(
-          { error: "INVALID_EMAIL", message: "Please provide a valid email address." },
-          { status: 400 }
-        );
+    /* ---------- Google (Firebase) — the server verifies the ID token; it never trusts a client email ---------- */
+    if (mode === "google") {
+      const idToken = typeof body.idToken === "string" ? body.idToken : "";
+      if (!idToken) return fail(400, "MISSING_TOKEN", "Google sign-in did not return a token. Please try again.");
+      let g;
+      try {
+        g = await verifyFirebaseIdToken(idToken);
+      } catch (err) {
+        console.warn("[auth] Firebase token rejected:", err instanceof Error ? err.message : err);
+        return fail(401, "INVALID_TOKEN", "Google sign-in could not be verified. Please try again.");
       }
-      const nameFromEmail = rawEmail.split("@")[0].replace(/[._-]+/g, " ");
-      const displayName =
-        sanitizeText(body?.name, 80) ||
-        nameFromEmail.replace(/\b\w/g, (c) => c.toUpperCase()) ||
-        "Gmail User";
-      const userId = `gmail-${Buffer.from(rawEmail).toString("base64url").slice(0, 16)}`;
-
+      const id = `google-${g.uid}`;
+      const existing = await getUser(id);
+      const role = roleForEmail(g.emailVerified ? g.email : undefined);
       const user: AuthUser = {
-        id: userId,
-        name: displayName,
-        email: rawEmail,
-        role: "USER",
-        provider: "gmail",
+        id,
+        name: sanitizeText(g.name || existing?.name || g.email?.split("@")[0] || "Learner", 80),
+        email: g.email,
+        role: existing?.role === "ADMIN" || existing?.role === "COUNSELLOR" ? existing.role : role,
+        provider: "google",
       };
-
-      if (supabase) {
-        const { error } = await supabase.from("users").upsert(
-          {
-            id: user.id,
-            name: user.name,
-            email: user.email,
-            role: user.role,
-            provider: "gmail",
-          },
-          { onConflict: "id" }
-        );
-        if (error && (error.code === "PGRST205" || error.message?.includes("schema cache"))) {
-          markUsersTableUnavailable();
-        }
-      }
-
-      await logUserActivity(user.id, "LOGIN_GMAIL", { email: user.email });
+      await saveUser({ id, name: user.name, email: user.email, role: user.role, provider: "google", createdAt: existing?.createdAt || new Date().toISOString() });
+      await logUserActivity(user.id, "LOGIN_GOOGLE", {});
       return attachSessionCookie(NextResponse.json({ user }), user);
     }
 
-    // Credentials mode (Email or Name + Password)
-    const emailOrName = sanitizeText(body?.email || body?.name, 120).trim();
-    const password = typeof body?.password === "string" ? body.password : "";
-
-    if (!emailOrName || password.length < 4) {
-      return NextResponse.json(
-        { error: "INVALID_INPUT", message: "Please enter both email and password (min 4 chars)." },
-        { status: 400 }
-      );
-    }
-
-    const isEmail = emailOrName.includes("@");
-    const displayName = isEmail
-      ? emailOrName
-          .split("@")[0]
-          .replace(/[._-]+/g, " ")
-          .replace(/\b\w/g, (c) => c.toUpperCase())
-      : emailOrName;
-
-    // User lookup / registration in Supabase
-    const slugId = `user-${emailOrName.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32)}`;
-    if (supabase) {
-      const { data: existing, error: fetchErr } = await supabase
-        .from("users")
-        .select("id, name, email, password_hash, role")
-        .eq("id", slugId)
-        .maybeSingle();
-
-      if (fetchErr && (fetchErr.code === "PGRST205" || fetchErr.message?.includes("schema cache"))) {
-        markUsersTableUnavailable();
-      } else if (existing) {
-        if (existing.password_hash && !verifyPassword(password, String(existing.password_hash))) {
-          return NextResponse.json(
-            { error: "INVALID_CREDENTIALS", message: "Incorrect password for this account." },
-            { status: 401 }
-          );
-        }
-        const user: AuthUser = {
-          id: String(existing.id),
-          name: String(existing.name),
-          email: existing.email ? String(existing.email) : undefined,
-          role: existing.role === "ADMIN" ? "ADMIN" : "USER",
-          provider: "credentials",
-        };
-        await logUserActivity(user.id, "LOGIN_CREDENTIALS", { name: user.name });
-        return attachSessionCookie(NextResponse.json({ user }), user);
-      } else {
-        const newUser: AuthUser = {
-          id: slugId,
-          name: displayName,
-          email: isEmail ? emailOrName.toLowerCase() : undefined,
-          role: "USER",
-          provider: "credentials",
-        };
-        await supabase.from("users").insert({
-          id: newUser.id,
-          name: newUser.name,
-          email: newUser.email || null,
-          password_hash: hashPassword(password),
-          role: "USER",
-          provider: "credentials",
-        });
-        await logUserActivity(newUser.id, "REGISTER_CREDENTIALS", { name: newUser.name });
-        return attachSessionCookie(NextResponse.json({ user: newUser }), newUser);
+    /* ---------- Counsellor access code (demo / pilot) ---------- */
+    if (mode === "counsellor") {
+      const ip = getClientIp(req.headers);
+      const lock = loginLocked(`counsellor:${ip}`);
+      if (lock) return fail(429, "LOCKED", `Too many failed attempts. Try again in ${Math.ceil(lock / 60)} minutes.`);
+      const expected = process.env.COUNSELLOR_ACCESS_CODE?.trim();
+      const code = typeof body.code === "string" ? body.code.trim() : "";
+      const name = sanitizeText(body.name, 80).trim() || "Counsellor";
+      if (!expected || expected.length < 6) {
+        return fail(403, "COUNSELLOR_LOGIN_DISABLED", "Counsellor sign-in is not configured. Set COUNSELLOR_ACCESS_CODE in .env.local.");
       }
+      const a = Buffer.from(code);
+      const b = Buffer.from(expected);
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        recordLoginFailure(`counsellor:${ip}`);
+        void logSecurityEvent({ at: new Date().toISOString(), type: "counsellor_login_failed", ip });
+        return fail(401, "INVALID_CODE", "Incorrect counsellor access code.");
+      }
+      clearLoginFailures(`counsellor:${ip}`);
+      const user: AuthUser = {
+        id: `counsellor-${crypto.createHash("sha256").update(name.toLowerCase()).digest("hex").slice(0, 12)}`,
+        name,
+        role: "COUNSELLOR",
+        provider: "counsellor-code",
+      };
+      await logUserActivity(user.id, "LOGIN_COUNSELLOR", { name });
+      return attachSessionCookie(NextResponse.json({ user }), user);
     }
 
-    // Fallback when Supabase users table isn't created yet
-    const fallbackUser: AuthUser = {
-      id: slugId,
-      name: displayName,
-      email: isEmail ? emailOrName.toLowerCase() : undefined,
-      role: "USER",
-      provider: "credentials",
-    };
-    return attachSessionCookie(NextResponse.json({ user: fallbackUser }), fallbackUser);
-  } catch {
-    return NextResponse.json(
-      { error: "INVALID_REQUEST", message: "Unable to process login request." },
-      { status: 400 }
-    );
+    /* ---------- Email + password ---------- */
+    const email = sanitizeText(body.email, 120).trim().toLowerCase();
+    const password = typeof body.password === "string" ? body.password : "";
+    if (!email || !isValidEmail(email)) return fail(400, "INVALID_EMAIL", "Please enter a valid email address.");
+    if (!password) return fail(400, "INVALID_INPUT", "Please enter your password.");
+
+    const id = `user-${crypto.createHash("sha256").update(email).digest("hex").slice(0, 24)}`;
+    const lockKey = `login:${email}`;
+    const lock = loginLocked(lockKey);
+    if (lock) return fail(429, "LOCKED", `Too many failed attempts. Try again in ${Math.ceil(lock / 60)} minutes.`);
+    const existing = await getUser(id);
+    if (existing) {
+      if (!existing.passwordHash || !verifyPassword(password, existing.passwordHash)) {
+        recordLoginFailure(lockKey);
+        void logSecurityEvent({ at: new Date().toISOString(), type: "login_failed", ip: getClientIp(req.headers), detail: email.replace(/(.{2}).*@/, "$1***@") });
+        return fail(401, "INVALID_CREDENTIALS", "Incorrect email or password.");
+      }
+      clearLoginFailures(lockKey);
+      const user: AuthUser = { id, name: existing.name, email: existing.email, role: existing.role, provider: "credentials" };
+      await logUserActivity(user.id, "LOGIN_CREDENTIALS", {});
+      return attachSessionCookie(NextResponse.json({ user }), user);
+    }
+
+    // New account
+    if (password.length < 8) {
+      return fail(400, "WEAK_PASSWORD", "No account exists for this email yet. To create one, choose a password of at least 8 characters.");
+    }
+    const name = email.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+    const user: AuthUser = { id, name, email, role: roleForEmail(email), provider: "credentials" };
+    await saveUser({ id, name, email, passwordHash: hashPassword(password), role: user.role, provider: "credentials", createdAt: new Date().toISOString() });
+    await logUserActivity(user.id, "REGISTER_CREDENTIALS", {});
+    return attachSessionCookie(NextResponse.json({ user, created: true }), user);
+  } catch (err) {
+    console.error("[auth] error:", err);
+    return fail(500, "AUTH_ERROR", "Sign-in failed due to a server error. Please try again.");
   }
 }
 
 export async function DELETE() {
   const res = NextResponse.json({ ok: true });
-  res.cookies.set(SESSION_COOKIE_NAME, "", {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 0,
-  });
+  res.cookies.set(SESSION_COOKIE_NAME, "", { httpOnly: true, sameSite: "lax", path: "/", maxAge: 0 });
   return res;
 }

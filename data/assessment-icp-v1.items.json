@@ -1,0 +1,360 @@
+{
+  "instrument": {
+    "id": "icp-v1",
+    "name": "Indicative Career Profiler",
+    "version": "1.0",
+    "licence": "In-house interest & aptitude items; IPIP public-domain personality items. Indicative guidance only — not a licensed or clinically validated psychometric instrument."
+  },
+  "scales": {
+    "interest": [
+      "Dislike",
+      "Slightly dislike",
+      "Neutral",
+      "Slightly enjoy",
+      "Enjoy"
+    ],
+    "agree": [
+      "Strongly disagree",
+      "Disagree",
+      "Neutral",
+      "Agree",
+      "Strongly agree"
+    ]
+  },
+  "hollandLabels": {
+    "R": "Realistic — hands-on, practical, building and fixing",
+    "I": "Investigative — analytical, curious, research-minded",
+    "A": "Artistic — creative, expressive, original",
+    "S": "Social — helping, teaching, caring",
+    "E": "Enterprising — leading, persuading, starting things",
+    "C": "Conventional — organised, precise, systematic"
+  },
+  "interest": [
+    {
+      "id": "r1",
+      "scale": "Realistic",
+      "text": "Assembling or repairing machines, gadgets or electronics"
+    },
+    {
+      "id": "i1",
+      "scale": "Investigative",
+      "text": "Solving challenging maths or logic problems"
+    },
+    {
+      "id": "a1",
+      "scale": "Artistic",
+      "text": "Designing posters, app screens or other visuals"
+    },
+    {
+      "id": "s1",
+      "scale": "Social",
+      "text": "Teaching or tutoring someone until they understand"
+    },
+    {
+      "id": "e1",
+      "scale": "Enterprising",
+      "text": "Leading a team project and making the final calls"
+    },
+    {
+      "id": "c1",
+      "scale": "Conventional",
+      "text": "Keeping records, files or data neat and accurate"
+    },
+    {
+      "id": "r2",
+      "scale": "Realistic",
+      "text": "Building physical things or working with tools"
+    },
+    {
+      "id": "i2",
+      "scale": "Investigative",
+      "text": "Running experiments to test whether an idea is true"
+    },
+    {
+      "id": "a2",
+      "scale": "Artistic",
+      "text": "Writing stories, scripts, blogs or poetry"
+    },
+    {
+      "id": "s2",
+      "scale": "Social",
+      "text": "Helping people work through personal or health problems"
+    },
+    {
+      "id": "e2",
+      "scale": "Enterprising",
+      "text": "Persuading people or pitching an idea to an audience"
+    },
+    {
+      "id": "c2",
+      "scale": "Conventional",
+      "text": "Working with spreadsheets, budgets or accounts"
+    },
+    {
+      "id": "r3",
+      "scale": "Realistic",
+      "text": "Operating lab equipment, machinery or field instruments"
+    },
+    {
+      "id": "i3",
+      "scale": "Investigative",
+      "text": "Reading and researching why something happens"
+    },
+    {
+      "id": "a3",
+      "scale": "Artistic",
+      "text": "Performing music, dance, drama or creating videos"
+    },
+    {
+      "id": "s3",
+      "scale": "Social",
+      "text": "Caring for patients, children or a community"
+    },
+    {
+      "id": "e3",
+      "scale": "Enterprising",
+      "text": "Starting and running your own business or venture"
+    },
+    {
+      "id": "c3",
+      "scale": "Conventional",
+      "text": "Following a clear procedure step by step without errors"
+    },
+    {
+      "id": "r4",
+      "scale": "Realistic",
+      "text": "Figuring out how a device works by taking it apart"
+    },
+    {
+      "id": "i4",
+      "scale": "Investigative",
+      "text": "Analysing data to discover patterns and insights"
+    },
+    {
+      "id": "a4",
+      "scale": "Artistic",
+      "text": "Coming up with original ideas for how a product should look or feel"
+    },
+    {
+      "id": "s4",
+      "scale": "Social",
+      "text": "Organising volunteer or community events"
+    },
+    {
+      "id": "e4",
+      "scale": "Enterprising",
+      "text": "Negotiating deals or prices with people"
+    },
+    {
+      "id": "c4",
+      "scale": "Conventional",
+      "text": "Planning schedules and double-checking details"
+    }
+  ],
+  "aptitude": [
+    {
+      "id": "q1",
+      "area": "Quantitative",
+      "question": "A shirt costs ₹800 after a 20% discount. What was its original price?",
+      "options": [
+        "₹960",
+        "₹1,000",
+        "₹1,040",
+        "₹1,100"
+      ]
+    },
+    {
+      "id": "q2",
+      "area": "Quantitative",
+      "question": "The average of four numbers is 15. Three of them are 10, 12 and 20. What is the fourth?",
+      "options": [
+        "16",
+        "18",
+        "20",
+        "22"
+      ]
+    },
+    {
+      "id": "q3",
+      "area": "Quantitative",
+      "question": "A train covers 180 km in 2.5 hours. What is its average speed?",
+      "options": [
+        "60 km/h",
+        "68 km/h",
+        "72 km/h",
+        "75 km/h"
+      ]
+    },
+    {
+      "id": "v1",
+      "area": "Verbal",
+      "question": "Which word is closest in meaning to “meticulous”?",
+      "options": [
+        "Careless",
+        "Thorough",
+        "Quick",
+        "Generous"
+      ]
+    },
+    {
+      "id": "v2",
+      "area": "Verbal",
+      "question": "Which word is most nearly the opposite of “scarce”?",
+      "options": [
+        "Rare",
+        "Abundant",
+        "Small",
+        "Costly"
+      ]
+    },
+    {
+      "id": "v3",
+      "area": "Verbal",
+      "question": "Which sentence is grammatically correct?",
+      "options": [
+        "Neither of the students have submitted the form.",
+        "Neither of the students has submitted the form.",
+        "Neither of the student has submitted the form.",
+        "Neither students has submitted the form."
+      ]
+    },
+    {
+      "id": "l1",
+      "area": "Analytical",
+      "question": "What comes next in the series 2, 6, 12, 20, 30, … ?",
+      "options": [
+        "36",
+        "40",
+        "42",
+        "44"
+      ]
+    },
+    {
+      "id": "l2",
+      "area": "Analytical",
+      "question": "All engineers are graduates. Some graduates are artists. Which statement must be true?",
+      "options": [
+        "Some engineers are artists.",
+        "All graduates are engineers.",
+        "No definite conclusion can be drawn about engineers being artists.",
+        "All artists are graduates."
+      ]
+    },
+    {
+      "id": "l3",
+      "area": "Analytical",
+      "question": "If CODE is written as DPEF, how is GAME written in the same code?",
+      "options": [
+        "HBNF",
+        "HBMF",
+        "GBNF",
+        "HCNF"
+      ]
+    },
+    {
+      "id": "t1",
+      "area": "SpatialTechnical",
+      "question": "A cube painted on all faces is cut into 27 equal smaller cubes. How many small cubes have exactly two painted faces?",
+      "options": [
+        "6",
+        "8",
+        "12",
+        "24"
+      ]
+    },
+    {
+      "id": "t2",
+      "area": "SpatialTechnical",
+      "question": "Gear A turns clockwise and drives gear B directly. Gear B drives gear C directly. Which way does gear C turn?",
+      "options": [
+        "Clockwise",
+        "Anticlockwise",
+        "It does not turn",
+        "Cannot be determined"
+      ]
+    },
+    {
+      "id": "t3",
+      "area": "SpatialTechnical",
+      "question": "You face North, turn 90° right, then turn 180°, then turn 90° left. Which direction do you face now?",
+      "options": [
+        "North",
+        "South",
+        "East",
+        "West"
+      ]
+    }
+  ],
+  "creative": [
+    {
+      "id": "cr1",
+      "text": "I usually come up with several different ways to solve a problem."
+    },
+    {
+      "id": "cr2",
+      "text": "I enjoy combining ideas from different subjects into something new."
+    }
+  ],
+  "personality": [
+    {
+      "id": "p1",
+      "trait": "Openness",
+      "reverse": false,
+      "text": "I have a vivid imagination."
+    },
+    {
+      "id": "p2",
+      "trait": "Conscientiousness",
+      "reverse": false,
+      "text": "I get chores done right away."
+    },
+    {
+      "id": "p3",
+      "trait": "Extraversion",
+      "reverse": false,
+      "text": "I feel comfortable around people."
+    },
+    {
+      "id": "p4",
+      "trait": "Agreeableness",
+      "reverse": false,
+      "text": "I sympathize with others' feelings."
+    },
+    {
+      "id": "p5",
+      "trait": "EmotionalStability",
+      "reverse": false,
+      "text": "I am relaxed most of the time."
+    },
+    {
+      "id": "p6",
+      "trait": "Openness",
+      "reverse": true,
+      "text": "I am not interested in abstract ideas."
+    },
+    {
+      "id": "p7",
+      "trait": "Conscientiousness",
+      "reverse": true,
+      "text": "I often forget to put things back in their proper place."
+    },
+    {
+      "id": "p8",
+      "trait": "Extraversion",
+      "reverse": true,
+      "text": "I keep in the background."
+    },
+    {
+      "id": "p9",
+      "trait": "Agreeableness",
+      "reverse": true,
+      "text": "I am not really interested in others."
+    },
+    {
+      "id": "p10",
+      "trait": "EmotionalStability",
+      "reverse": true,
+      "text": "I get stressed out easily."
+    }
+  ]
+}

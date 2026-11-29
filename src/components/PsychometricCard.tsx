@@ -1,179 +1,265 @@
 "use client";
 
-import React, { useState } from "react";
-import { CheckCircle2, Sparkles, Zap } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { privateStore } from "@/lib/private-storage";
+import { ArrowLeft, Check, ClipboardCheck, Loader2 } from "lucide-react";
+import { AssessmentSubmission, PublicInstrument } from "@/lib/types";
 
-interface PsychometricCardProps {
-  onSubmit: (summaryMessage: string, ratings: Record<string, number>) => void;
+interface Props {
+  draftKey: string;
+  onSubmit: (submission: AssessmentSubmission) => void;
   disabled?: boolean;
+  completed?: boolean;
 }
 
-interface StrengthCluster {
+interface Question {
   id: string;
-  label: string;
-  hint: string;
-  weights: Record<string, number>;
+  section: string;
+  prompt: string;
+  text: string;
+  options: string[];
+  /** Likert answers are 1..5; multiple-choice answers are 0-based option indices. */
+  likert: boolean;
 }
 
-const STRENGTH_CLUSTERS: StrengthCluster[] = [
-  {
-    id: "tech",
-    label: "AI, Coding & Systems",
-    hint: "Building apps, models, or architectures",
-    weights: { technicalSpatialComfort: 5, handsOnBuilding: 5, researchAndAnalysis: 4 },
-  },
-  {
-    id: "data",
-    label: "Data, Math & Research",
-    hint: "Analytics, experiments, and problem-solving",
-    weights: { researchAndAnalysis: 5, quantComfort: 5, analyticalComfort: 5 },
-  },
-  {
-    id: "design",
-    label: "Design, UX & Storytelling",
-    hint: "Visuals, interfaces, and creative products",
-    weights: { creativeDesign: 5, creativeProblemSolving: 5, verbalComfort: 4 },
-  },
-  {
-    id: "lead",
-    label: "Product, Strategy & Leadership",
-    hint: "Pitching, leading teams, and growth",
-    weights: { leadingAndPersuading: 5, verbalComfort: 5, organizingAndData: 4 },
-  },
-  {
-    id: "people",
-    label: "Mentoring, Teaching & Impact",
-    hint: "Coaching, education, or healthcare",
-    weights: { helpingAndTeaching: 5, verbalComfort: 4 },
-  },
-  {
-    id: "finance",
-    label: "Finance, Ops & Structured Systems",
-    hint: "Planning, budgets, and execution",
-    weights: { organizingAndData: 5, quantComfort: 4, leadingAndPersuading: 4 },
-  },
-];
+let instrumentCache: Promise<PublicInstrument> | null = null;
+const loadInstrument = () => {
+  if (!instrumentCache) {
+    instrumentCache = fetch("/api/assessment").then((r) => {
+      if (!r.ok) throw new Error("Could not load the assessment.");
+      return r.json();
+    });
+    instrumentCache.catch(() => (instrumentCache = null));
+  }
+  return instrumentCache;
+};
 
-const ALL_KEYS = [
-  "researchAndAnalysis",
-  "creativeDesign",
-  "helpingAndTeaching",
-  "leadingAndPersuading",
-  "handsOnBuilding",
-  "organizingAndData",
-  "quantComfort",
-  "verbalComfort",
-  "technicalSpatialComfort",
-];
+function toQuestions(i: PublicInstrument): Question[] {
+  return [
+    ...i.interest.map((q) => ({ id: q.id, section: "Interests", prompt: "How much would you enjoy this?", text: q.text, options: i.scales.interest, likert: true })),
+    ...i.aptitude.map((q) => ({ id: q.id, section: "Aptitude", prompt: "Choose the best answer", text: q.question, options: q.options, likert: false })),
+    ...i.creative.map((q) => ({ id: q.id, section: "Creative style", prompt: "How well does this describe you?", text: q.text, options: i.scales.agree, likert: true })),
+    ...i.personality.map((q) => ({ id: q.id, section: "Work style", prompt: "How accurately does this describe you?", text: q.text, options: i.scales.agree, likert: true })),
+  ];
+}
 
-export default function PsychometricCard({ onSubmit, disabled }: PsychometricCardProps) {
-  const [selected, setSelected] = useState<string[]>(["tech"]);
-  const [goalNote, setGoalNote] = useState("");
+const storageKey = (k: string) => `cc_assessment_draft_${k}`;
+
+export default function PsychometricCard({ draftKey, onSubmit, disabled, completed }: Props) {
+  const [inst, setInst] = useState<PublicInstrument | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [step, setStep] = useState(-1); // -1 = intro, questions.length = review
+  const [answers, setAnswers] = useState<Record<string, number>>({});
+  const [startedAt, setStartedAt] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
+  const advanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
-  const toggleCluster = (id: string) => {
-    if (submitted || disabled) return;
-    setSelected((prev) =>
-      prev.includes(id) ? (prev.length > 1 ? prev.filter((item) => item !== id) : prev) : [...prev, id]
-    );
-  };
+  useEffect(() => {
+    let active = true;
+    loadInstrument()
+      .then((i) => active && setInst(i))
+      .catch((e: Error) => active && setLoadError(e.message));
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  const handleAnalyze = () => {
-    if (submitted || disabled || selected.length === 0) return;
-    setSubmitted(true);
+  const questions = useMemo(() => (inst ? toQuestions(inst) : []), [inst]);
+  const total = questions.length;
 
-    const ratings: Record<string, number> = {};
-    for (const k of ALL_KEYS) ratings[k] = 2;
-
-    for (const id of selected) {
-      const cluster = STRENGTH_CLUSTERS.find((c) => c.id === id);
-      if (!cluster) continue;
-      for (const [k, v] of Object.entries(cluster.weights)) {
-        ratings[k] = Math.max(ratings[k] ?? 2, v);
-      }
+  useEffect(() => {
+    if (completed || !total) return;
+    try {
+      const raw = privateStore.get(storageKey(draftKey));
+      if (!raw) return;
+      const d = JSON.parse(raw) as { step: number; answers: Record<string, number>; startedAt: string };
+      queueMicrotask(() => {
+        setAnswers(d.answers || {});
+        setStep(Math.min(Math.max(-1, d.step ?? -1), total));
+        setStartedAt(d.startedAt || null);
+      });
+    } catch {
+      // ignore malformed draft
     }
+  }, [draftKey, completed, total]);
 
-    const pickedLabels = STRENGTH_CLUSTERS.filter((c) => selected.includes(c.id))
-      .map((c) => c.label)
-      .join(", ");
-    const formatted = ALL_KEYS.map((k) => `${k} (${k}): ${ratings[k]}/5`).join("; ");
-    const goalClause = goalNote.trim() ? ` Target goal: ${goalNote.trim()}.` : "";
+  useEffect(() => {
+    if (completed || submitted || !startedAt) return;
+    try {
+      privateStore.set(storageKey(draftKey), JSON.stringify({ step, answers, startedAt }));
+    } catch {
+      // storage unavailable
+    }
+  }, [step, answers, startedAt, draftKey, completed, submitted]);
 
-    onSubmit(
-      `Here are my Psychometric Assessment ratings (1=Low, 5=High) for [${pickedLabels}]: ${formatted}.${goalClause} Please score my profile and shortlist my best-fit options.`,
-      ratings
-    );
+  const answered = Object.keys(answers).length;
+  const sections = useMemo(() => {
+    const out: { name: string; ids: string[] }[] = [];
+    for (const qq of questions) {
+      const last = out[out.length - 1];
+      if (last && last.name === qq.section) last.ids.push(qq.id);
+      else out.push({ name: qq.section, ids: [qq.id] });
+    }
+    return out;
+  }, [questions]);
+  const q = step >= 0 && step < total ? questions[step] : null;
+
+  const choose = useCallback(
+    (value: number) => {
+      if (!q || disabled) return;
+      setAnswers((prev) => ({ ...prev, [q.id]: value }));
+      if (advanceTimer.current) clearTimeout(advanceTimer.current);
+      advanceTimer.current = setTimeout(() => setStep((s) => Math.min(s + 1, total)), 220);
+    },
+    [q, disabled, total]
+  );
+
+  const start = () => {
+    if (!startedAt) setStartedAt(new Date().toISOString());
+    setStep(0);
+    requestAnimationFrame(() => rootRef.current?.focus());
   };
+
+  const submit = () => {
+    if (answered < total || submitted || disabled || !inst) return;
+    setSubmitted(true);
+    try {
+      localStorage.removeItem(storageKey(draftKey));
+    } catch {
+      // ignore
+    }
+    onSubmit({ instrumentId: inst.instrument.id, answers, startedAt: startedAt || undefined, completedAt: new Date().toISOString() });
+  };
+
+  const onKey = (e: React.KeyboardEvent) => {
+    if (!q) return;
+    const k = e.key.toUpperCase();
+    if (q.likert && /^[1-5]$/.test(k)) choose(Number(k));
+    else if (!q.likert && /^[A-D]$/.test(k) && k.charCodeAt(0) - 65 < q.options.length) choose(k.charCodeAt(0) - 65);
+    else if (e.key === "ArrowLeft") setStep((s) => Math.max(0, s - 1));
+    else if (e.key === "ArrowRight" && answers[q.id] !== undefined) setStep((s) => Math.min(total, s + 1));
+    else return;
+    e.preventDefault();
+  };
+
+  const done = completed || submitted;
+  const firstUnanswered = questions.findIndex((x) => answers[x.id] === undefined);
 
   return (
-    <div className="my-4 rounded-2xl border border-zinc-800 bg-[#09090b] p-4 sm:p-5 shadow-lg">
-      <div className="flex items-center justify-between gap-3 mb-3">
-        <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 flex items-center justify-center">
-            <Sparkles className="w-3.5 h-3.5" />
-          </div>
-          <div>
-            <h3 className="text-sm font-semibold text-white">AI Strengths &amp; Career Profiler</h3>
-            <p className="text-[11px] text-zinc-500">
-              {submitted ? "Profile analyzed" : "Tap what energizes you — instant AI matching"}
-            </p>
-          </div>
+    <div
+      ref={rootRef}
+      tabIndex={-1}
+      onKeyDown={onKey}
+      className="my-4 rounded-2xl border border-zinc-800 bg-zinc-900 overflow-hidden outline-none"
+    >
+      <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-zinc-800">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <ClipboardCheck className="w-4 h-4 text-zinc-400 shrink-0" />
+          <span className="text-sm font-medium text-zinc-100 truncate">{inst?.instrument.name || "Career assessment"}</span>
         </div>
-
-        {submitted && (
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1 rounded-full">
-            <CheckCircle2 className="w-3.5 h-3.5" /> Done
-          </span>
-        )}
+        {done ? (
+          <span className="inline-flex items-center gap-1 text-xs text-zinc-400"><Check className="w-3.5 h-3.5" /> Submitted</span>
+        ) : q ? (
+          <span className="text-xs text-zinc-400 tabular-nums">{step + 1} / {total}</span>
+        ) : null}
       </div>
-
-      {submitted ? (
-        <p className="text-xs text-zinc-400">
-          Your strengths signature has been scored and matched to your top pathways.
-        </p>
-      ) : (
-        <div className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {STRENGTH_CLUSTERS.map((cluster) => {
-              const active = selected.includes(cluster.id);
-              return (
-                <button
-                  key={cluster.id}
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => toggleCluster(cluster.id)}
-                  className={`text-left p-2.5 rounded-xl border transition cursor-pointer ${
-                    active
-                      ? "bg-emerald-500/15 border-emerald-500/45 text-white"
-                      : "bg-black/60 border-zinc-800 text-zinc-300 hover:bg-zinc-900 hover:border-zinc-700"
-                  }`}
-                >
-                  <div className="text-xs font-semibold">{cluster.label}</div>
-                  <div className="text-[11px] text-zinc-400 mt-0.5">{cluster.hint}</div>
-                </button>
-              );
-            })}
-          </div>
-
-          <input
-            type="text"
-            value={goalNote}
-            onChange={(e) => setGoalNote(e.target.value)}
-            placeholder="Optional: current stage or goal (e.g. 12th PCM, AI switch, UX)"
-            className="w-full rounded-xl border border-zinc-800 bg-black px-3.5 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-zinc-600"
-          />
-
-          <button
-            type="button"
-            disabled={disabled || selected.length === 0}
-            onClick={handleAnalyze}
-            className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition cursor-pointer disabled:opacity-50"
-          >
-            <Zap className="w-3.5 h-3.5" />
-            Analyze My Strengths &amp; Match Pathways
-          </button>
+      {q && !done && (
+        <div className="flex gap-1 px-5 pt-3" aria-hidden>
+          {sections.map((sec) => {
+            const n = sec.ids.filter((id) => answers[id] !== undefined).length;
+            return (
+              <div key={sec.name} className="flex-1">
+                <div className="h-1 rounded-full bg-zinc-800 overflow-hidden">
+                  <div className="h-full bg-emerald-500 transition-all duration-300" style={{ width: `${(n / sec.ids.length) * 100}%` }} />
+                </div>
+                <div className={`mt-1.5 text-[10px] uppercase tracking-wider ${q.section === sec.name ? "text-zinc-300" : "text-zinc-600"}`}>{sec.name}</div>
+              </div>
+            );
+          })}
         </div>
       )}
+
+      <div className="px-5 py-5">
+        {loadError ? (
+          <p className="text-sm text-red-400">{loadError}</p>
+        ) : !inst ? (
+          <div className="flex items-center gap-2 text-sm text-zinc-400"><Loader2 className="w-4 h-4 animate-spin" /> Loading assessment…</div>
+        ) : done ? (
+          <p className="text-sm text-zinc-400">Your answers were scored on the server. Your profile and matched options are in the reply.</p>
+        ) : step === -1 ? (
+          <div className="space-y-4">
+            <p className="font-display text-[19px] text-zinc-100 leading-relaxed">
+              {total} short questions in four parts. It takes about 8–10 minutes. Answer honestly — only the aptitude questions have right answers.
+            </p>
+            <ul className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm text-zinc-300">
+              <li>Interests · {inst.interest.length}</li>
+              <li>Aptitude · {inst.aptitude.length}</li>
+              <li>Creative style · {inst.creative.length}</li>
+              <li>Work style · {inst.personality.length}</li>
+            </ul>
+            <p className="text-xs text-zinc-500">{inst.instrument.licence}</p>
+            <button type="button" disabled={disabled} onClick={start} className="px-4 py-2 rounded-full bg-zinc-50 text-black text-sm font-medium hover:bg-zinc-50 transition cursor-pointer disabled:opacity-50">
+              {answered > 0 ? "Continue" : "Start"}
+            </button>
+          </div>
+        ) : q ? (
+          <div className="animate-fade-up" key={q.id}>
+            <div className="text-xs text-zinc-500">{q.prompt}</div>
+            <h4 className="mt-2 font-display text-[22px] leading-snug text-zinc-50">{q.text}</h4>
+            <div className="mt-5 grid gap-2" role="radiogroup" aria-label={q.text}>
+              {q.options.map((opt, i) => {
+                const value = q.likert ? i + 1 : i;
+                const active = answers[q.id] === value;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    disabled={disabled}
+                    onClick={() => choose(value)}
+                    className={`flex items-center gap-3 w-full text-left px-4 py-3 rounded-xl border text-sm transition cursor-pointer ${
+                      active ? "border-emerald-500 bg-emerald-500/10 text-zinc-50" : "border-zinc-800 bg-zinc-950/40 text-zinc-200 hover:border-zinc-600 hover:bg-zinc-800/60"
+                    }`}
+                  >
+                    <kbd className={`w-6 h-6 shrink-0 rounded-md text-xs flex items-center justify-center font-mono ${active ? "bg-emerald-500 text-zinc-950" : "bg-zinc-800 text-zinc-400"}`}>
+                      {q.likert ? i + 1 : String.fromCharCode(65 + i)}
+                    </kbd>
+                    <span>{opt}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-5 flex items-center justify-between text-xs text-zinc-500">
+              <button type="button" onClick={() => setStep((s) => Math.max(0, s - 1))} disabled={step === 0} className="inline-flex items-center gap-1 hover:text-zinc-200 disabled:opacity-40 cursor-pointer">
+                <ArrowLeft className="w-3.5 h-3.5" /> Previous
+              </button>
+              <span className="hidden sm:inline">Press {q.likert ? "1–5" : "A–D"} to answer</span>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <p className="text-[15px] text-zinc-100">
+              {answered === total ? "All done. Submit to see your profile and matched options." : `${total - answered} question(s) still need an answer.`}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {answered < total ? (
+                <button type="button" onClick={() => setStep(firstUnanswered)} className="px-4 py-2 rounded-full border border-zinc-700 text-sm text-zinc-100 hover:bg-zinc-800 cursor-pointer">
+                  Go to unanswered
+                </button>
+              ) : (
+                <button type="button" disabled={disabled} onClick={submit} className="px-4 py-2 rounded-full bg-zinc-50 text-black text-sm font-medium hover:bg-zinc-50 transition cursor-pointer disabled:opacity-50">
+                  Submit assessment
+                </button>
+              )}
+              <button type="button" onClick={() => setStep(total - 1)} className="px-4 py-2 rounded-full text-sm text-zinc-400 hover:text-zinc-100 cursor-pointer">
+                Review last answer
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

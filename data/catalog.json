@@ -1,0 +1,1494 @@
+{
+  "version": "2026.11.1",
+  "reviewedAt": "2026-11",
+  "source": "Curated from public institute fee pages, NIRF data and published placement reports. Indicative ranges.",
+  "options": [
+    {
+      "id": "ug-btech-cs-ai",
+      "title": "B.Tech in Computer Science & AI",
+      "category": "UG",
+      "domain": "Technology & Engineering",
+      "providerOrPath": "IITs / NITs / IIITs / Top Private Universities (BITS, VIT, Manipal)",
+      "duration": "4 Years",
+      "feesInrLakhs": 12,
+      "feesDisplay": "₹8L – ₹20L total",
+      "eligibility": "Class 12 PCM with ≥60–75% aggregate",
+      "entranceExams": "JEE Main, JEE Advanced, BITSAT, VITEEE",
+      "medianOutcomeSalaryLpa": "₹9 – ₹18 LPA (Top tier: ₹22+ LPA)",
+      "growthOutlook": "Very High (AI, Cloud, Software Systems)",
+      "riasecVector": {
+        "Realistic": 55,
+        "Investigative": 95,
+        "Artistic": 35,
+        "Social": 30,
+        "Enterprising": 50,
+        "Conventional": 65
+      },
+      "aptitudeWeights": {
+        "Quantitative": 90,
+        "Verbal": 55,
+        "Analytical": 95,
+        "SpatialTechnical": 85,
+        "Creative": 55
+      },
+      "keySkills": [
+        "Python & C++",
+        "Data Structures",
+        "Machine Learning",
+        "System Design"
+      ],
+      "highlights": "Strongest technical ROI; opens paths to Software Engineering, AI Research, and Product Tech.",
+      "eligibleStreams": [
+        "PCM"
+      ]
+    },
+    {
+      "id": "ug-bdes-ux",
+      "title": "B.Des in UX / Product & Interaction Design",
+      "category": "UG",
+      "domain": "Design & Creative Tech",
+      "providerOrPath": "NID, IIT Bombay/Delhi/Guwahati (IDC), Srishti, MIT-ID",
+      "duration": "4 Years",
+      "feesInrLakhs": 11,
+      "feesDisplay": "₹6L – ₹16L total",
+      "eligibility": "Class 12 (Any Stream) with ≥50% aggregate",
+      "entranceExams": "UCEED, NID DAT",
+      "medianOutcomeSalaryLpa": "₹7 – ₹14 LPA",
+      "growthOutlook": "High (Digital Product Design, Design Systems)",
+      "riasecVector": {
+        "Realistic": 45,
+        "Investigative": 60,
+        "Artistic": 95,
+        "Social": 65,
+        "Enterprising": 55,
+        "Conventional": 35
+      },
+      "aptitudeWeights": {
+        "Quantitative": 45,
+        "Verbal": 70,
+        "Analytical": 65,
+        "SpatialTechnical": 85,
+        "Creative": 95
+      },
+      "keySkills": [
+        "User Research",
+        "Figma & Prototyping",
+        "Visual Systems",
+        "Human-Computer Interaction"
+      ],
+      "highlights": "Ideal blend of creativity, empathy, and technology without heavy calculus.",
+      "eligibleStreams": [
+        "ANY"
+      ]
+    },
+    {
+      "id": "ug-bba-analytics",
+      "title": "BBA / BMS in Finance & Business Analytics",
+      "category": "UG",
+      "domain": "Business, Management & Finance",
+      "providerOrPath": "SSCBS (DU), IIM Indore/Rohtak (IPM), NMIMS, Christ University",
+      "duration": "3–4 Years (5 Years for IPM)",
+      "feesInrLakhs": 9,
+      "feesDisplay": "₹3L – ₹18L total",
+      "eligibility": "Class 12 (Any Stream, Maths preferred) ≥60%",
+      "entranceExams": "CUET, IPMAT, NPAT, SET",
+      "medianOutcomeSalaryLpa": "₹6 – ₹12 LPA (IPM: ₹18+ LPA)",
+      "growthOutlook": "High (Consulting, FinTech, Corporate Strategy)",
+      "riasecVector": {
+        "Realistic": 25,
+        "Investigative": 65,
+        "Artistic": 35,
+        "Social": 65,
+        "Enterprising": 95,
+        "Conventional": 80
+      },
+      "aptitudeWeights": {
+        "Quantitative": 80,
+        "Verbal": 80,
+        "Analytical": 85,
+        "SpatialTechnical": 35,
+        "Creative": 55
+      },
+      "keySkills": [
+        "Financial Modeling",
+        "SQL & BI Tools",
+        "Business Strategy",
+        "Communication"
+      ],
+      "highlights": "Fast-track entry into consulting, investment banking, and management roles.",
+      "eligibleStreams": [
+        "ANY"
+      ]
+    },
+    {
+      "id": "ug-bsc-ds-econ",
+      "title": "B.Sc (Hons) in Data Science & Economics",
+      "category": "UG",
+      "domain": "Quantitative Economics & Data",
+      "providerOrPath": "IIT Madras (BS DS), Ashoka, ISI/CMI, DU North Campus, Symbiosis",
+      "duration": "3–4 Years",
+      "feesInrLakhs": 5,
+      "feesDisplay": "₹1.5L – ₹10L total",
+      "eligibility": "Class 12 with Mathematics ≥65%",
+      "entranceExams": "CUET, IITM Qualifier, ISI Admission Test",
+      "medianOutcomeSalaryLpa": "₹7 – ₹15 LPA",
+      "growthOutlook": "Very High (Policy, Quant Research, Data Analytics)",
+      "riasecVector": {
+        "Realistic": 30,
+        "Investigative": 95,
+        "Artistic": 30,
+        "Social": 45,
+        "Enterprising": 60,
+        "Conventional": 85
+      },
+      "aptitudeWeights": {
+        "Quantitative": 95,
+        "Verbal": 70,
+        "Analytical": 95,
+        "SpatialTechnical": 55,
+        "Creative": 45
+      },
+      "keySkills": [
+        "Econometrics",
+        "Statistics & R/Python",
+        "Causal Inference",
+        "Market Research"
+      ],
+      "highlights": "High-rigor quantitative foundation with lower tuition cost than engineering.",
+      "eligibleStreams": [
+        "PCM",
+        "COMMERCE_MATHS"
+      ]
+    },
+    {
+      "id": "ug-ba-psych",
+      "title": "B.A. / B.Sc (Hons) in Psychology & Behavioural Science",
+      "category": "UG",
+      "domain": "Social Sciences & People",
+      "providerOrPath": "DU (LSR, Gargi), Christ University, TISS, Fergusson, Ashoka",
+      "duration": "3–4 Years",
+      "feesInrLakhs": 3.5,
+      "feesDisplay": "₹1L – ₹8L total",
+      "eligibility": "Class 12 (Any Stream) ≥55%",
+      "entranceExams": "CUET, University Interviews",
+      "medianOutcomeSalaryLpa": "₹4.5 – ₹8 LPA (higher post-Masters)",
+      "growthOutlook": "Growing (Organisational Psych, UX Research, Clinical)",
+      "riasecVector": {
+        "Realistic": 20,
+        "Investigative": 75,
+        "Artistic": 60,
+        "Social": 95,
+        "Enterprising": 50,
+        "Conventional": 40
+      },
+      "aptitudeWeights": {
+        "Quantitative": 50,
+        "Verbal": 90,
+        "Analytical": 75,
+        "SpatialTechnical": 30,
+        "Creative": 70
+      },
+      "keySkills": [
+        "Psychometrics",
+        "Qualitative Research",
+        "Counselling Foundations",
+        "Organisational Behaviour"
+      ],
+      "highlights": "Leads to clinical psychology, HR/People Analytics, or UX Research.",
+      "eligibleStreams": [
+        "ANY"
+      ]
+    },
+    {
+      "id": "ug-biotech-pharma",
+      "title": "B.Tech / B.Sc in Biotechnology & Bioinformatics",
+      "category": "UG",
+      "domain": "Life Sciences & Healthcare Tech",
+      "providerOrPath": "IITs, NITs, ICT Mumbai, VIT, Manipal, NIPER track",
+      "duration": "3–4 Years",
+      "feesInrLakhs": 7,
+      "feesDisplay": "₹2.5L – ₹12L total",
+      "eligibility": "Class 12 PCB or PCM ≥60%",
+      "entranceExams": "JEE Main, CUET, IAT (IISER), VITEEE",
+      "medianOutcomeSalaryLpa": "₹5 – ₹10 LPA",
+      "growthOutlook": "High (Genomics, Computational Biology, Pharma R&D)",
+      "riasecVector": {
+        "Realistic": 65,
+        "Investigative": 95,
+        "Artistic": 25,
+        "Social": 55,
+        "Enterprising": 35,
+        "Conventional": 70
+      },
+      "aptitudeWeights": {
+        "Quantitative": 70,
+        "Verbal": 65,
+        "Analytical": 90,
+        "SpatialTechnical": 75,
+        "Creative": 45
+      },
+      "keySkills": [
+        "Molecular Biology",
+        "Bioinformatics (Python/R)",
+        "Lab Methods",
+        "Clinical Data"
+      ],
+      "highlights": "Strong bridge between biology and computational analysis.",
+      "eligibleStreams": [
+        "PCB",
+        "PCM"
+      ]
+    },
+    {
+      "id": "ug-law-ballb",
+      "title": "Integrated B.A. LL.B / BBA LL.B (Hons)",
+      "category": "UG",
+      "domain": "Law, Policy & Corporate Governance",
+      "providerOrPath": "NLUs (NLSIU, NALSAR, WBNUJS), Symbiosis, Jindal Global",
+      "duration": "5 Years",
+      "feesInrLakhs": 14,
+      "feesDisplay": "₹10L – ₹25L total",
+      "eligibility": "Class 12 (Any Stream) ≥45–50%",
+      "entranceExams": "CLAT, AILET, SLAT",
+      "medianOutcomeSalaryLpa": "₹8 – ₹16 LPA (Tier-1 Law Firms)",
+      "growthOutlook": "Steady-High (Tech Law, M&A, Compliance, Public Policy)",
+      "riasecVector": {
+        "Realistic": 15,
+        "Investigative": 75,
+        "Artistic": 45,
+        "Social": 75,
+        "Enterprising": 90,
+        "Conventional": 75
+      },
+      "aptitudeWeights": {
+        "Quantitative": 50,
+        "Verbal": 95,
+        "Analytical": 90,
+        "SpatialTechnical": 25,
+        "Creative": 60
+      },
+      "keySkills": [
+        "Legal Reasoning",
+        "Contract Drafting",
+        "Advocacy",
+        "Regulatory Analysis"
+      ],
+      "highlights": "Premier pathway into corporate law, tech policy, and judicial/civil services.",
+      "eligibleStreams": [
+        "ANY"
+      ]
+    },
+    {
+      "id": "pg-mba-strategy",
+      "title": "MBA / PGDM in Strategy, Finance & Product",
+      "category": "PG",
+      "domain": "Management & Leadership",
+      "providerOrPath": "IIMs (A/B/C/L/K/I), XLRI, ISB, FMS Delhi, SPJIMR",
+      "duration": "2 Years (1 Year for ISB/Exec)",
+      "feesInrLakhs": 22,
+      "feesDisplay": "₹2L (FMS) – ₹28L total",
+      "eligibility": "Bachelor's degree ≥50% + CAT/GMAT/XAT",
+      "entranceExams": "CAT, XAT, GMAT, NMAT",
+      "medianOutcomeSalaryLpa": "₹20 – ₹34 LPA",
+      "growthOutlook": "High (Product Management, Strategy Consulting, IB)",
+      "riasecVector": {
+        "Realistic": 20,
+        "Investigative": 65,
+        "Artistic": 40,
+        "Social": 75,
+        "Enterprising": 95,
+        "Conventional": 75
+      },
+      "aptitudeWeights": {
+        "Quantitative": 85,
+        "Verbal": 85,
+        "Analytical": 90,
+        "SpatialTechnical": 35,
+        "Creative": 65
+      },
+      "keySkills": [
+        "P&L Ownership",
+        "Strategic Frameworks",
+        "Stakeholder Leadership",
+        "Market Sizing"
+      ],
+      "highlights": "Highest career acceleration for graduates & early-career professionals."
+    },
+    {
+      "id": "pg-ms-ai-ml",
+      "title": "M.Tech / MS in Artificial Intelligence & Machine Learning",
+      "category": "PG",
+      "domain": "AI & Deep Tech",
+      "providerOrPath": "IISc, IITs, IIIT-H, BITS WILP, Global MS (US/EU)",
+      "duration": "2 Years",
+      "feesInrLakhs": 8,
+      "feesDisplay": "₹2L – ₹12L (India) / ₹35L+ (Abroad)",
+      "eligibility": "B.Tech/B.E./M.Sc CS/Math with strong coding & math",
+      "entranceExams": "GATE (CS/DA), GRE + TOEFL/IELTS, IIIT-H PGEE",
+      "medianOutcomeSalaryLpa": "₹16 – ₹32 LPA",
+      "growthOutlook": "Very High (GenAI, Applied Scientist, ML Systems)",
+      "riasecVector": {
+        "Realistic": 50,
+        "Investigative": 98,
+        "Artistic": 35,
+        "Social": 30,
+        "Enterprising": 45,
+        "Conventional": 70
+      },
+      "aptitudeWeights": {
+        "Quantitative": 95,
+        "Verbal": 60,
+        "Analytical": 98,
+        "SpatialTechnical": 85,
+        "Creative": 60
+      },
+      "keySkills": [
+        "Deep Learning",
+        "LLM Fine-Tuning",
+        "Distributed Systems",
+        "Applied Statistics"
+      ],
+      "highlights": "Deep specialization for high-impact AI engineering and research roles."
+    },
+    {
+      "id": "pg-mdes-interaction",
+      "title": "M.Des in Interaction & Experience Design",
+      "category": "PG",
+      "domain": "Design & Human-Computer Interaction",
+      "providerOrPath": "IIT Bombay (IDC), NID, IIITDM, Srishti",
+      "duration": "2 Years",
+      "feesInrLakhs": 6,
+      "feesDisplay": "₹2L – ₹10L total",
+      "eligibility": "Any Bachelor's degree (4-year or 3-year + portfolio)",
+      "entranceExams": "CEED, NID DAT",
+      "medianOutcomeSalaryLpa": "₹12 – ₹22 LPA",
+      "growthOutlook": "High (AI Product UX, Service Design, Design Strategy)",
+      "riasecVector": {
+        "Realistic": 40,
+        "Investigative": 65,
+        "Artistic": 95,
+        "Social": 75,
+        "Enterprising": 55,
+        "Conventional": 35
+      },
+      "aptitudeWeights": {
+        "Quantitative": 45,
+        "Verbal": 75,
+        "Analytical": 75,
+        "SpatialTechnical": 85,
+        "Creative": 95
+      },
+      "keySkills": [
+        "Design Strategy",
+        "Interaction Architecture",
+        "Usability Testing",
+        "Prototyping"
+      ],
+      "highlights": "Great transition degree for engineers or arts graduates moving into senior UX roles."
+    },
+    {
+      "id": "pg-msc-ds-quant",
+      "title": "M.Sc in Data Science / Quantitative Finance",
+      "category": "PG",
+      "domain": "Analytics, Quant & FinTech",
+      "providerOrPath": "CMI, ISI, IITs, NMIMS, Christ, Praxis",
+      "duration": "2 Years",
+      "feesInrLakhs": 5,
+      "feesDisplay": "₹1.5L – ₹9L total",
+      "eligibility": "Bachelor's with Mathematics / Statistics / CS",
+      "entranceExams": "JAM, CMI/ISI Test, University Tests",
+      "medianOutcomeSalaryLpa": "₹12 – ₹24 LPA",
+      "growthOutlook": "Very High (Quant Risk, Data Science, Decision Analytics)",
+      "riasecVector": {
+        "Realistic": 30,
+        "Investigative": 95,
+        "Artistic": 25,
+        "Social": 35,
+        "Enterprising": 60,
+        "Conventional": 90
+      },
+      "aptitudeWeights": {
+        "Quantitative": 98,
+        "Verbal": 60,
+        "Analytical": 95,
+        "SpatialTechnical": 60,
+        "Creative": 45
+      },
+      "keySkills": [
+        "Stochastic Modeling",
+        "Time Series",
+        "Python / SQL",
+        "Credit & Risk Analytics"
+      ],
+      "highlights": "Strong ROI alternative to MBA for mathematically inclined graduates."
+    },
+    {
+      "id": "pg-mpp-policy",
+      "title": "Master of Public Policy / Healthcare Management",
+      "category": "PG",
+      "domain": "Policy, Impact & Healthcare Leadership",
+      "providerOrPath": "TISS Mumbai, IIM-B (PGPPM), ISB (AMP), Ashoka, NLSIU",
+      "duration": "1–2 Years",
+      "feesInrLakhs": 8,
+      "feesDisplay": "₹2L – ₹14L total",
+      "eligibility": "Bachelor's degree in any discipline",
+      "entranceExams": "CUET-PG, CAT/GRE, TISS-NET/Interview",
+      "medianOutcomeSalaryLpa": "₹9 – ₹18 LPA",
+      "growthOutlook": "High (GovTech, ESG, Healthcare Ops, Think Tanks)",
+      "riasecVector": {
+        "Realistic": 20,
+        "Investigative": 75,
+        "Artistic": 45,
+        "Social": 95,
+        "Enterprising": 75,
+        "Conventional": 60
+      },
+      "aptitudeWeights": {
+        "Quantitative": 65,
+        "Verbal": 92,
+        "Analytical": 85,
+        "SpatialTechnical": 30,
+        "Creative": 65
+      },
+      "keySkills": [
+        "Policy Evaluation",
+        "Public Economics",
+        "Program Management",
+        "ESG & Impact"
+      ],
+      "highlights": "Purpose-driven leadership across government advisory, consulting, and NGOs."
+    },
+    {
+      "id": "career-ai-ml-eng",
+      "title": "AI / ML Engineer & Applied AI Architect",
+      "category": "CAREER",
+      "domain": "Artificial Intelligence & Engineering",
+      "providerOrPath": "Upskilling + Portfolio (LLM Apps, MLOps, Cloud AI Certs)",
+      "duration": "6–12 Months Transition",
+      "feesInrLakhs": 1.5,
+      "feesDisplay": "₹0.5L – ₹2.5L (Certifications / Self-paced)",
+      "eligibility": "1+ yrs software/data experience or strong Python + Math",
+      "entranceExams": "Portfolio, System Design & ML Coding Interviews",
+      "medianOutcomeSalaryLpa": "₹18 – ₹42 LPA",
+      "growthOutlook": "Explosive (Enterprise AI, Agents, MLOps)",
+      "riasecVector": {
+        "Realistic": 55,
+        "Investigative": 95,
+        "Artistic": 40,
+        "Social": 35,
+        "Enterprising": 55,
+        "Conventional": 65
+      },
+      "aptitudeWeights": {
+        "Quantitative": 90,
+        "Verbal": 65,
+        "Analytical": 95,
+        "SpatialTechnical": 85,
+        "Creative": 65
+      },
+      "keySkills": [
+        "LLM Orchestration",
+        "PyTorch / Evaluation",
+        "MLOps & APIs",
+        "Vector Databases"
+      ],
+      "highlights": "High-demand pivot for software engineers and analysts."
+    },
+    {
+      "id": "career-product-mgmt",
+      "title": "Product Manager (Tech & SaaS)",
+      "category": "CAREER",
+      "domain": "Product & Strategy",
+      "providerOrPath": "Internal Transition / PM Cohort / Executive MBA",
+      "duration": "6–12 Months Transition",
+      "feesInrLakhs": 2,
+      "feesDisplay": "₹0.5L – ₹3.5L (Cohorts / Case Prep)",
+      "eligibility": "2+ yrs in Tech, Design, Consulting, or Ops",
+      "entranceExams": "Product Case, Metrics & Execution Interviews",
+      "medianOutcomeSalaryLpa": "₹20 – ₹45 LPA",
+      "growthOutlook": "High (AI Products, B2B SaaS, FinTech)",
+      "riasecVector": {
+        "Realistic": 25,
+        "Investigative": 75,
+        "Artistic": 60,
+        "Social": 80,
+        "Enterprising": 92,
+        "Conventional": 65
+      },
+      "aptitudeWeights": {
+        "Quantitative": 75,
+        "Verbal": 90,
+        "Analytical": 90,
+        "SpatialTechnical": 55,
+        "Creative": 80
+      },
+      "keySkills": [
+        "Product Discovery",
+        "Metrics & A/B Testing",
+        "PRDs & Roadmapping",
+        "Cross-functional Leadership"
+      ],
+      "highlights": "Ideal for professionals who enjoy strategy, user empathy, and business impact."
+    },
+    {
+      "id": "career-ux-design-lead",
+      "title": "Product & UX Design Lead",
+      "category": "CAREER",
+      "domain": "Design & User Experience",
+      "providerOrPath": "Design Portfolio + HCI/UX Specialization",
+      "duration": "6–9 Months Transition",
+      "feesInrLakhs": 1,
+      "feesDisplay": "₹0.4L – ₹2L",
+      "eligibility": "Background in Design, Frontend, Marketing, or Research",
+      "entranceExams": "Portfolio Review & App Critique Rounds",
+      "medianOutcomeSalaryLpa": "₹14 – ₹32 LPA",
+      "growthOutlook": "High (AI Interfaces, Design Systems)",
+      "riasecVector": {
+        "Realistic": 35,
+        "Investigative": 65,
+        "Artistic": 95,
+        "Social": 75,
+        "Enterprising": 60,
+        "Conventional": 40
+      },
+      "aptitudeWeights": {
+        "Quantitative": 45,
+        "Verbal": 80,
+        "Analytical": 75,
+        "SpatialTechnical": 85,
+        "Creative": 95
+      },
+      "keySkills": [
+        "Interaction Design",
+        "Design Systems",
+        "User Testing",
+        "Storytelling"
+      ],
+      "highlights": "High creative autonomy with strong tech-sector compensation."
+    },
+    {
+      "id": "career-mgmt-consulting",
+      "title": "Management & Transformation Consultant",
+      "category": "CAREER",
+      "domain": "Strategy & Advisory",
+      "providerOrPath": "Case Prep + Domain Depth / Executive MBA",
+      "duration": "6–12 Months Transition",
+      "feesInrLakhs": 3,
+      "feesDisplay": "₹0.5L – ₹6L",
+      "eligibility": "2–6 yrs experience with strong analytical/communication record",
+      "entranceExams": "Case Interviews & Guesstimates",
+      "medianOutcomeSalaryLpa": "₹22 – ₹48 LPA",
+      "growthOutlook": "Strong (Digital Transformation, Ops, M&A)",
+      "riasecVector": {
+        "Realistic": 15,
+        "Investigative": 75,
+        "Artistic": 35,
+        "Social": 80,
+        "Enterprising": 95,
+        "Conventional": 75
+      },
+      "aptitudeWeights": {
+        "Quantitative": 85,
+        "Verbal": 92,
+        "Analytical": 95,
+        "SpatialTechnical": 35,
+        "Creative": 65
+      },
+      "keySkills": [
+        "Structured Problem Solving",
+        "Executive Decks",
+        "Financial Acumen",
+        "Client Advisory"
+      ],
+      "highlights": "Rapid exposure across industries and C-suite problem solving."
+    },
+    {
+      "id": "career-cyber-cloud",
+      "title": "Cloud Architect & Cybersecurity Lead",
+      "category": "CAREER",
+      "domain": "Infrastructure & Security",
+      "providerOrPath": "AWS/GCP/Azure + CISSP/OSCP Certifications",
+      "duration": "6–12 Months Transition",
+      "feesInrLakhs": 1.2,
+      "feesDisplay": "₹0.5L – ₹2L",
+      "eligibility": "2+ yrs in IT, Networking, or Backend Engineering",
+      "entranceExams": "Hands-on Labs & Architecture Interviews",
+      "medianOutcomeSalaryLpa": "₹18 – ₹38 LPA",
+      "growthOutlook": "Very High (Zero Trust, Cloud SecOps, Compliance)",
+      "riasecVector": {
+        "Realistic": 75,
+        "Investigative": 90,
+        "Artistic": 20,
+        "Social": 35,
+        "Enterprising": 50,
+        "Conventional": 85
+      },
+      "aptitudeWeights": {
+        "Quantitative": 75,
+        "Verbal": 65,
+        "Analytical": 92,
+        "SpatialTechnical": 90,
+        "Creative": 45
+      },
+      "keySkills": [
+        "Cloud Security",
+        "Kubernetes & IaC",
+        "Threat Modeling",
+        "IAM & Governance"
+      ],
+      "highlights": "Mission-critical, recession-resilient technical leadership path."
+    },
+    {
+      "id": "career-people-analytics",
+      "title": "People Analytics & L&D Strategy Lead",
+      "category": "CAREER",
+      "domain": "HR Tech & Organisational Development",
+      "providerOrPath": "HR/Org Psych + SQL/BI + People Analytics Certs",
+      "duration": "4–8 Months Transition",
+      "feesInrLakhs": 0.8,
+      "feesDisplay": "₹0.3L – ₹1.5L",
+      "eligibility": "1–5 yrs in HR, Operations, Teaching, or Analytics",
+      "entranceExams": "Domain Case & Data Storytelling Interviews",
+      "medianOutcomeSalaryLpa": "₹10 – ₹22 LPA",
+      "growthOutlook": "High (Workforce Planning, AI in HR)",
+      "riasecVector": {
+        "Realistic": 20,
+        "Investigative": 70,
+        "Artistic": 45,
+        "Social": 92,
+        "Enterprising": 75,
+        "Conventional": 75
+      },
+      "aptitudeWeights": {
+        "Quantitative": 70,
+        "Verbal": 88,
+        "Analytical": 82,
+        "SpatialTechnical": 35,
+        "Creative": 65
+      },
+      "keySkills": [
+        "Workforce Metrics",
+        "Survey Psychometrics",
+        "Talent Strategy",
+        "Data Storytelling"
+      ],
+      "highlights": "Combines human-centric coaching/HR with evidence-based analytics."
+    },
+    {
+      "id": "ug-mbbs",
+      "title": "MBBS (Bachelor of Medicine & Surgery)",
+      "category": "UG",
+      "domain": "Medicine & Healthcare",
+      "providerOrPath": "Government medical colleges (AIIMS, state GMCs) and private/deemed medical colleges via NEET counselling (MCC / state)",
+      "duration": "5.5 Years (incl. 1-year internship)",
+      "feesInrLakhs": 30,
+      "feesDisplay": "₹0.5L – ₹10L (government seat) / ₹50L – ₹1.2 Cr (private/deemed), total",
+      "eligibility": "Class 12 PCB + English, ≥50% in PCB (40% for reserved categories) and NEET-UG qualified",
+      "eligibleStreams": [
+        "PCB"
+      ],
+      "entranceExams": "NEET-UG",
+      "medianOutcomeSalaryLpa": "₹6 – ₹12 LPA after MBBS (higher after MD/MS specialisation)",
+      "growthOutlook": "Very High (doctor shortage, specialisation pathways)",
+      "riasecVector": {
+        "Realistic": 55,
+        "Investigative": 88,
+        "Artistic": 25,
+        "Social": 92,
+        "Enterprising": 35,
+        "Conventional": 60
+      },
+      "aptitudeWeights": {
+        "Quantitative": 55,
+        "Verbal": 75,
+        "Analytical": 88,
+        "SpatialTechnical": 60,
+        "Creative": 40
+      },
+      "keySkills": [
+        "Biology & Anatomy",
+        "Clinical Reasoning",
+        "Patient Communication",
+        "Medical Ethics"
+      ],
+      "highlights": "Most direct route to becoming a doctor; very competitive (government seats need a high NEET rank)."
+    },
+    {
+      "id": "ug-nursing-allied",
+      "title": "B.Sc Nursing / Allied Health (BPT, MLT, Radiology)",
+      "category": "UG",
+      "domain": "Medicine & Healthcare",
+      "providerOrPath": "AIIMS, CMC Vellore, government nursing colleges, Manipal, private allied-health institutes",
+      "duration": "4 Years",
+      "feesInrLakhs": 5,
+      "feesDisplay": "₹1L – ₹10L total",
+      "eligibility": "Class 12 PCB + English, typically ≥45–50%",
+      "eligibleStreams": [
+        "PCB"
+      ],
+      "entranceExams": "NEET-UG (many colleges), AIIMS/university nursing tests, state CETs",
+      "medianOutcomeSalaryLpa": "₹3 – ₹6 LPA in India (higher abroad after licensing)",
+      "growthOutlook": "High (hospital expansion, international demand)",
+      "riasecVector": {
+        "Realistic": 60,
+        "Investigative": 60,
+        "Artistic": 25,
+        "Social": 95,
+        "Enterprising": 30,
+        "Conventional": 60
+      },
+      "aptitudeWeights": {
+        "Quantitative": 45,
+        "Verbal": 70,
+        "Analytical": 65,
+        "SpatialTechnical": 55,
+        "Creative": 35
+      },
+      "keySkills": [
+        "Patient Care",
+        "Clinical Procedures",
+        "Empathy & Communication",
+        "Health Records"
+      ],
+      "highlights": "Healthcare career without the MBBS cut-off pressure; strong international mobility."
+    },
+    {
+      "id": "ug-bpharm",
+      "title": "B.Pharm (Bachelor of Pharmacy)",
+      "category": "UG",
+      "domain": "Pharmaceutical Sciences",
+      "providerOrPath": "ICT Mumbai, Jamia Hamdard, BITS Pilani, Manipal, state pharmacy colleges",
+      "duration": "4 Years",
+      "feesInrLakhs": 5,
+      "feesDisplay": "₹1.5L – ₹10L total",
+      "eligibility": "Class 12 PCM or PCB, typically ≥50%",
+      "eligibleStreams": [
+        "PCB",
+        "PCM"
+      ],
+      "entranceExams": "State CETs (MHT-CET, KCET, AP/TS EAPCET), BITSAT, university tests",
+      "medianOutcomeSalaryLpa": "₹3 – ₹6 LPA (higher with M.Pharm / regulatory or clinical research roles)",
+      "growthOutlook": "Steady (pharma manufacturing, clinical research, regulatory affairs)",
+      "riasecVector": {
+        "Realistic": 60,
+        "Investigative": 85,
+        "Artistic": 25,
+        "Social": 50,
+        "Enterprising": 40,
+        "Conventional": 72
+      },
+      "aptitudeWeights": {
+        "Quantitative": 60,
+        "Verbal": 60,
+        "Analytical": 80,
+        "SpatialTechnical": 60,
+        "Creative": 40
+      },
+      "keySkills": [
+        "Pharmaceutical Chemistry",
+        "Pharmacology",
+        "Quality Control",
+        "Regulatory Basics"
+      ],
+      "highlights": "Science-heavy healthcare route open to both PCM and PCB students."
+    },
+    {
+      "id": "ug-bcom-ca",
+      "title": "B.Com (Hons) with CA / CMA / CS Pathway",
+      "category": "UG",
+      "domain": "Commerce, Accounting & Finance",
+      "providerOrPath": "SRCC, Hindu, St. Xavier's, Christ, NMIMS + ICAI (CA), ICMAI (CMA), ICSI (CS)",
+      "duration": "3 Years (CA typically 4.5–5 years in parallel)",
+      "feesInrLakhs": 3,
+      "feesDisplay": "₹0.5L – ₹6L for B.Com + ≈₹2L for the CA course",
+      "eligibility": "Class 12 any stream (Commerce preferred), ≥50%; CA Foundation after Class 12",
+      "eligibleStreams": [
+        "COMMERCE",
+        "COMMERCE_MATHS",
+        "PCM",
+        "ANY"
+      ],
+      "entranceExams": "CUET (B.Com), CA Foundation → Inter → Final (ICAI)",
+      "medianOutcomeSalaryLpa": "B.Com: ₹3 – ₹6 LPA; newly qualified CA: often ₹8 – ₹15 LPA",
+      "growthOutlook": "High (audit, taxation, corporate finance)",
+      "riasecVector": {
+        "Realistic": 25,
+        "Investigative": 70,
+        "Artistic": 20,
+        "Social": 45,
+        "Enterprising": 70,
+        "Conventional": 95
+      },
+      "aptitudeWeights": {
+        "Quantitative": 85,
+        "Verbal": 65,
+        "Analytical": 85,
+        "SpatialTechnical": 25,
+        "Creative": 35
+      },
+      "keySkills": [
+        "Accounting",
+        "Taxation",
+        "Auditing",
+        "Financial Reporting"
+      ],
+      "highlights": "Low-cost, high-rigour professional route; CA exams have low pass rates, so plan for persistence."
+    },
+    {
+      "id": "ug-barch",
+      "title": "B.Arch (Bachelor of Architecture)",
+      "category": "UG",
+      "domain": "Architecture & Built Environment",
+      "providerOrPath": "SPA Delhi/Bhopal/Vijayawada, IIT Kharagpur/Roorkee, CEPT, NITs, private architecture schools",
+      "duration": "5 Years",
+      "feesInrLakhs": 10,
+      "feesDisplay": "₹3L – ₹20L total",
+      "eligibility": "Class 12 with Physics, Chemistry & Maths, ≥50% + valid NATA / JEE Main Paper 2A score",
+      "eligibleStreams": [
+        "PCM"
+      ],
+      "entranceExams": "NATA, JEE Main Paper 2A",
+      "medianOutcomeSalaryLpa": "₹3.5 – ₹8 LPA early career",
+      "growthOutlook": "Moderate (urban development, sustainable design)",
+      "riasecVector": {
+        "Realistic": 70,
+        "Investigative": 65,
+        "Artistic": 88,
+        "Social": 40,
+        "Enterprising": 50,
+        "Conventional": 50
+      },
+      "aptitudeWeights": {
+        "Quantitative": 70,
+        "Verbal": 55,
+        "Analytical": 70,
+        "SpatialTechnical": 95,
+        "Creative": 88
+      },
+      "keySkills": [
+        "Design Studio",
+        "Drafting & CAD",
+        "Building Technology",
+        "Spatial Visualisation"
+      ],
+      "highlights": "Blends art and engineering; long programme with studio-heavy workload."
+    },
+    {
+      "id": "ug-bca",
+      "title": "BCA / B.Sc Computer Science",
+      "category": "UG",
+      "domain": "Technology & Software",
+      "providerOrPath": "Christ, Symbiosis, DU (B.Sc CS), state universities, private colleges",
+      "duration": "3 Years (4 with honours/research under NEP)",
+      "feesInrLakhs": 3,
+      "feesDisplay": "₹1L – ₹6L total",
+      "eligibility": "Class 12 any stream, many colleges require Mathematics; typically ≥50%",
+      "eligibleStreams": [
+        "PCM",
+        "COMMERCE_MATHS",
+        "ANY"
+      ],
+      "entranceExams": "CUET, university entrance tests",
+      "medianOutcomeSalaryLpa": "₹3.5 – ₹7 LPA (higher with strong projects or MCA)",
+      "growthOutlook": "High (software services, product companies)",
+      "riasecVector": {
+        "Realistic": 55,
+        "Investigative": 82,
+        "Artistic": 40,
+        "Social": 30,
+        "Enterprising": 45,
+        "Conventional": 70
+      },
+      "aptitudeWeights": {
+        "Quantitative": 70,
+        "Verbal": 55,
+        "Analytical": 85,
+        "SpatialTechnical": 70,
+        "Creative": 50
+      },
+      "keySkills": [
+        "Programming",
+        "Databases",
+        "Web Development",
+        "Problem Solving"
+      ],
+      "highlights": "Affordable, shorter route into software roles without JEE."
+    },
+    {
+      "id": "ug-btech-core",
+      "title": "B.Tech / B.E. Core Engineering (Mechanical, Civil, Electrical, ECE)",
+      "category": "UG",
+      "domain": "Technology & Engineering",
+      "providerOrPath": "IITs, NITs, IIITs, state engineering colleges, BITS, VIT, Manipal",
+      "duration": "4 Years",
+      "feesInrLakhs": 10,
+      "feesDisplay": "₹4L – ₹18L total",
+      "eligibility": "Class 12 PCM, typically ≥60–75% depending on institute",
+      "eligibleStreams": [
+        "PCM"
+      ],
+      "entranceExams": "JEE Main, JEE Advanced, state CETs, BITSAT, VITEEE",
+      "medianOutcomeSalaryLpa": "₹4 – ₹10 LPA (higher at top institutes)",
+      "growthOutlook": "Steady (EVs, semiconductors, infrastructure)",
+      "riasecVector": {
+        "Realistic": 88,
+        "Investigative": 85,
+        "Artistic": 35,
+        "Social": 30,
+        "Enterprising": 45,
+        "Conventional": 65
+      },
+      "aptitudeWeights": {
+        "Quantitative": 90,
+        "Verbal": 50,
+        "Analytical": 88,
+        "SpatialTechnical": 92,
+        "Creative": 50
+      },
+      "keySkills": [
+        "Engineering Mathematics",
+        "Mechanics / Circuits",
+        "CAD & Simulation",
+        "Lab Work"
+      ],
+      "highlights": "Hands-on engineering for students who like how physical systems work."
+    },
+    {
+      "id": "ug-bjmc",
+      "title": "B.A. Journalism & Mass Communication",
+      "category": "UG",
+      "domain": "Media & Communication",
+      "providerOrPath": "Xavier's (XIC), Symbiosis (SIMC), Jamia (AJK MCRC), Christ, DU colleges",
+      "duration": "3 Years",
+      "feesInrLakhs": 4,
+      "feesDisplay": "₹1.5L – ₹10L total",
+      "eligibility": "Class 12 any stream, typically ≥50%",
+      "eligibleStreams": [
+        "ANY"
+      ],
+      "entranceExams": "CUET, SET (Symbiosis), XIC OET, university tests",
+      "medianOutcomeSalaryLpa": "₹3 – ₹6 LPA early career",
+      "growthOutlook": "Moderate (digital media, content, PR)",
+      "riasecVector": {
+        "Realistic": 25,
+        "Investigative": 55,
+        "Artistic": 88,
+        "Social": 72,
+        "Enterprising": 75,
+        "Conventional": 35
+      },
+      "aptitudeWeights": {
+        "Quantitative": 35,
+        "Verbal": 92,
+        "Analytical": 60,
+        "SpatialTechnical": 40,
+        "Creative": 85
+      },
+      "keySkills": [
+        "Writing & Editing",
+        "Video Production",
+        "Public Relations",
+        "Digital Media"
+      ],
+      "highlights": "For strong communicators; portfolio and internships matter more than marks."
+    },
+    {
+      "id": "ug-hotel-mgmt",
+      "title": "B.Sc Hospitality & Hotel Administration",
+      "category": "UG",
+      "domain": "Hospitality & Tourism",
+      "providerOrPath": "IHM Pusa/Mumbai/Bengaluru (NCHMCT), WGSHA Manipal, Oberoi STEP, private institutes",
+      "duration": "3–4 Years",
+      "feesInrLakhs": 5,
+      "feesDisplay": "₹2L – ₹12L total",
+      "eligibility": "Class 12 any stream with English",
+      "eligibleStreams": [
+        "ANY"
+      ],
+      "entranceExams": "NCHM JEE, institute tests",
+      "medianOutcomeSalaryLpa": "₹3 – ₹6 LPA early career",
+      "growthOutlook": "Growing (tourism, hotels, aviation, events)",
+      "riasecVector": {
+        "Realistic": 55,
+        "Investigative": 35,
+        "Artistic": 50,
+        "Social": 78,
+        "Enterprising": 78,
+        "Conventional": 60
+      },
+      "aptitudeWeights": {
+        "Quantitative": 45,
+        "Verbal": 75,
+        "Analytical": 50,
+        "SpatialTechnical": 45,
+        "Creative": 60
+      },
+      "keySkills": [
+        "Guest Service",
+        "Operations Management",
+        "Food & Beverage",
+        "Communication"
+      ],
+      "highlights": "People-facing career with fast operational responsibility."
+    },
+    {
+      "id": "ug-nda",
+      "title": "Defence Officer via NDA (Army, Navy, Air Force)",
+      "category": "UG",
+      "domain": "Defence & Public Service",
+      "providerOrPath": "National Defence Academy, Khadakwasla + respective service academy",
+      "duration": "3 Years NDA + 1 Year service academy",
+      "feesInrLakhs": 0,
+      "feesDisplay": "No tuition fees (government-funded training with stipend)",
+      "eligibility": "Class 12 (PCM required for Navy & Air Force), age 16.5–19.5, unmarried, physical & medical standards",
+      "eligibleStreams": [
+        "PCM",
+        "ANY"
+      ],
+      "entranceExams": "UPSC NDA & NA (twice a year) + SSB interview",
+      "medianOutcomeSalaryLpa": "Commissioned as Lieutenant: Level 10 pay (₹56,100 basic) + allowances",
+      "growthOutlook": "Stable (structured promotions and benefits)",
+      "riasecVector": {
+        "Realistic": 82,
+        "Investigative": 50,
+        "Artistic": 25,
+        "Social": 70,
+        "Enterprising": 75,
+        "Conventional": 72
+      },
+      "aptitudeWeights": {
+        "Quantitative": 65,
+        "Verbal": 65,
+        "Analytical": 70,
+        "SpatialTechnical": 70,
+        "Creative": 40
+      },
+      "keySkills": [
+        "Physical Fitness",
+        "Leadership",
+        "Discipline",
+        "Decision-Making Under Pressure"
+      ],
+      "highlights": "Fully funded education and a commissioned officer career; SSB selection is rigorous."
+    },
+    {
+      "id": "ug-bsc-agri",
+      "title": "B.Sc (Hons) Agriculture / Food Technology",
+      "category": "UG",
+      "domain": "Agriculture & Food Sciences",
+      "providerOrPath": "IARI, Punjab Agricultural University, TNAU, GBPUAT, state agricultural universities",
+      "duration": "4 Years",
+      "feesInrLakhs": 3,
+      "feesDisplay": "₹0.5L – ₹8L total",
+      "eligibility": "Class 12 PCB / PCM / Agriculture, typically ≥50%",
+      "eligibleStreams": [
+        "PCB",
+        "PCM"
+      ],
+      "entranceExams": "CUET-UG (ICAR seats), state agricultural CETs",
+      "medianOutcomeSalaryLpa": "₹3 – ₹7 LPA (banks, agri-business, government services)",
+      "growthOutlook": "Growing (agritech, food processing)",
+      "riasecVector": {
+        "Realistic": 85,
+        "Investigative": 75,
+        "Artistic": 25,
+        "Social": 50,
+        "Enterprising": 45,
+        "Conventional": 60
+      },
+      "aptitudeWeights": {
+        "Quantitative": 55,
+        "Verbal": 55,
+        "Analytical": 70,
+        "SpatialTechnical": 65,
+        "Creative": 40
+      },
+      "keySkills": [
+        "Crop Science",
+        "Soil & Plant Biology",
+        "Field Research",
+        "Agri-Business"
+      ],
+      "highlights": "Affordable science degree with government job eligibility and agritech growth."
+    },
+    {
+      "id": "ug-bs-ms-science",
+      "title": "BS-MS / B.Sc Research Track (Physics, Chemistry, Biology, Maths)",
+      "category": "UG",
+      "domain": "Pure Sciences & Research",
+      "providerOrPath": "IISERs, NISER, IISc (BS), CMI, ISI, central universities",
+      "duration": "4–5 Years",
+      "feesInrLakhs": 4,
+      "feesDisplay": "₹1L – ₹8L total (INSPIRE / KVPY-type scholarships available)",
+      "eligibility": "Class 12 science (PCM or PCB), typically ≥60%",
+      "eligibleStreams": [
+        "PCM",
+        "PCB"
+      ],
+      "entranceExams": "IISER Aptitude Test (IAT), NEST, CUET, JEE Advanced (IISc)",
+      "medianOutcomeSalaryLpa": "Research fellowships during PhD; ₹4 – ₹8 LPA in industry roles",
+      "growthOutlook": "Steady (research, academia, R&D labs, quant roles)",
+      "riasecVector": {
+        "Realistic": 60,
+        "Investigative": 96,
+        "Artistic": 35,
+        "Social": 35,
+        "Enterprising": 30,
+        "Conventional": 55
+      },
+      "aptitudeWeights": {
+        "Quantitative": 88,
+        "Verbal": 60,
+        "Analytical": 95,
+        "SpatialTechnical": 70,
+        "Creative": 60
+      },
+      "keySkills": [
+        "Scientific Method",
+        "Mathematics",
+        "Lab / Computational Research",
+        "Scientific Writing"
+      ],
+      "highlights": "Best fit for curious students aiming at research or a PhD."
+    },
+    {
+      "id": "ug-itep-teaching",
+      "title": "Integrated Teacher Education (B.A./B.Sc B.Ed — ITEP)",
+      "category": "UG",
+      "domain": "Education & Teaching",
+      "providerOrPath": "Regional Institutes of Education (NCERT), central universities, NCTE-approved colleges",
+      "duration": "4 Years",
+      "feesInrLakhs": 2,
+      "feesDisplay": "₹0.5L – ₹6L total",
+      "eligibility": "Class 12 any stream, typically ≥50%",
+      "eligibleStreams": [
+        "ANY"
+      ],
+      "entranceExams": "NCET (National Common Entrance Test)",
+      "medianOutcomeSalaryLpa": "₹3 – ₹6 LPA (government teachers after CTET/TET follow pay commission scales)",
+      "growthOutlook": "Stable (NEP 2020 teacher requirements)",
+      "riasecVector": {
+        "Realistic": 30,
+        "Investigative": 55,
+        "Artistic": 55,
+        "Social": 96,
+        "Enterprising": 50,
+        "Conventional": 55
+      },
+      "aptitudeWeights": {
+        "Quantitative": 50,
+        "Verbal": 85,
+        "Analytical": 60,
+        "SpatialTechnical": 35,
+        "Creative": 65
+      },
+      "keySkills": [
+        "Pedagogy",
+        "Subject Mastery",
+        "Classroom Management",
+        "Child Psychology"
+      ],
+      "highlights": "Saves a year versus degree + B.Ed; direct path to school teaching."
+    },
+    {
+      "id": "pg-md-ms",
+      "title": "MD / MS / DNB (Medical Specialisation)",
+      "category": "PG",
+      "domain": "Medicine & Healthcare",
+      "providerOrPath": "Government and private medical colleges, AIIMS (INI-CET), NBEMS (DNB)",
+      "duration": "3 Years",
+      "feesInrLakhs": 25,
+      "feesDisplay": "₹1L – ₹10L (government) / ₹50L – ₹1.5 Cr (private/management), total",
+      "eligibility": "MBBS with completed internship and medical registration",
+      "eligibleStreams": [
+        "MBBS"
+      ],
+      "entranceExams": "NEET-PG, INI-CET",
+      "medianOutcomeSalaryLpa": "₹12 – ₹30+ LPA depending on specialty and setting",
+      "growthOutlook": "Very High (specialist shortage)",
+      "riasecVector": {
+        "Realistic": 60,
+        "Investigative": 90,
+        "Artistic": 25,
+        "Social": 88,
+        "Enterprising": 40,
+        "Conventional": 60
+      },
+      "aptitudeWeights": {
+        "Quantitative": 55,
+        "Verbal": 75,
+        "Analytical": 90,
+        "SpatialTechnical": 65,
+        "Creative": 40
+      },
+      "keySkills": [
+        "Clinical Specialisation",
+        "Diagnosis",
+        "Procedures / Surgery",
+        "Research Methods"
+      ],
+      "highlights": "Specialisation substantially raises earning potential and scope of practice."
+    },
+    {
+      "id": "pg-ms-abroad",
+      "title": "MS Abroad (CS, Engineering, Data / Business Analytics)",
+      "category": "PG",
+      "domain": "International Postgraduate Study",
+      "providerOrPath": "Universities in the USA, Canada, Germany, UK, Ireland, Australia",
+      "duration": "1–2 Years",
+      "feesInrLakhs": 35,
+      "feesDisplay": "₹8L – ₹15L (German public universities, incl. living) / ₹25L – ₹60L (USA/UK/Canada), total",
+      "eligibility": "Relevant Bachelor's (often ≥60–65%), IELTS/TOEFL; GRE required by some universities",
+      "eligibleStreams": [
+        "GRADUATE"
+      ],
+      "entranceExams": "IELTS / TOEFL / PTE, GRE (programme-dependent), SOP + LORs",
+      "medianOutcomeSalaryLpa": "Varies widely by country and visa rules; check each university's employment report",
+      "growthOutlook": "High but visa- and market-dependent",
+      "riasecVector": {
+        "Realistic": 60,
+        "Investigative": 88,
+        "Artistic": 35,
+        "Social": 40,
+        "Enterprising": 60,
+        "Conventional": 60
+      },
+      "aptitudeWeights": {
+        "Quantitative": 85,
+        "Verbal": 75,
+        "Analytical": 88,
+        "SpatialTechnical": 65,
+        "Creative": 50
+      },
+      "keySkills": [
+        "Domain Depth",
+        "Research / Projects",
+        "English Proficiency",
+        "Self-Management"
+      ],
+      "highlights": "Global exposure; total cost and loan repayment need careful planning."
+    },
+    {
+      "id": "pg-mca",
+      "title": "MCA (Master of Computer Applications)",
+      "category": "PG",
+      "domain": "Technology & Software",
+      "providerOrPath": "NITs (via NIMCET), JNU, DU, VIT, Manipal, state universities",
+      "duration": "2 Years",
+      "feesInrLakhs": 3,
+      "feesDisplay": "₹1L – ₹8L total",
+      "eligibility": "BCA / B.Sc / B.Com with Mathematics at Class 12 or graduation, typically ≥50–60%",
+      "eligibleStreams": [
+        "GRADUATE"
+      ],
+      "entranceExams": "NIMCET, CUET-PG, university tests",
+      "medianOutcomeSalaryLpa": "₹4 – ₹10 LPA (NIT MCA higher)",
+      "growthOutlook": "High (software services and products)",
+      "riasecVector": {
+        "Realistic": 55,
+        "Investigative": 82,
+        "Artistic": 35,
+        "Social": 30,
+        "Enterprising": 45,
+        "Conventional": 70
+      },
+      "aptitudeWeights": {
+        "Quantitative": 75,
+        "Verbal": 55,
+        "Analytical": 88,
+        "SpatialTechnical": 70,
+        "Creative": 50
+      },
+      "keySkills": [
+        "Data Structures",
+        "Software Engineering",
+        "Databases",
+        "Cloud Basics"
+      ],
+      "highlights": "Route into software for non-engineering graduates."
+    },
+    {
+      "id": "pg-ma-psych",
+      "title": "M.A. / M.Sc Psychology (Clinical, Counselling, Organisational)",
+      "category": "PG",
+      "domain": "Social Sciences & People",
+      "providerOrPath": "DU, TISS, Christ, Amity, NIMHANS (clinical tracks), central universities",
+      "duration": "2 Years",
+      "feesInrLakhs": 3,
+      "feesDisplay": "₹0.5L – ₹8L total",
+      "eligibility": "Bachelor's in Psychology (some accept any graduate), typically ≥50–55%",
+      "eligibleStreams": [
+        "GRADUATE"
+      ],
+      "entranceExams": "CUET-PG, university tests; RCI-recognised M.Phil/PsyD needed for clinical practice",
+      "medianOutcomeSalaryLpa": "₹4 – ₹8 LPA early career",
+      "growthOutlook": "Growing (mental-health awareness, HR, UX research)",
+      "riasecVector": {
+        "Realistic": 20,
+        "Investigative": 78,
+        "Artistic": 55,
+        "Social": 95,
+        "Enterprising": 45,
+        "Conventional": 45
+      },
+      "aptitudeWeights": {
+        "Quantitative": 50,
+        "Verbal": 88,
+        "Analytical": 75,
+        "SpatialTechnical": 30,
+        "Creative": 60
+      },
+      "keySkills": [
+        "Assessment & Diagnosis",
+        "Counselling Techniques",
+        "Research Methods",
+        "Ethics"
+      ],
+      "highlights": "Clinical practice in India requires RCI registration after further training."
+    },
+    {
+      "id": "career-data-analyst",
+      "title": "Data / Business Analyst",
+      "category": "CAREER",
+      "domain": "Data & Analytics",
+      "providerOrPath": "Self-paced courses or cohort programmes + portfolio projects",
+      "duration": "3–6 Months Transition",
+      "feesInrLakhs": 0.8,
+      "feesDisplay": "₹0 – ₹1.5L (free resources to paid cohorts)",
+      "eligibility": "Any graduate comfortable with numbers; Excel/SQL basics",
+      "entranceExams": "SQL / Excel tests, case studies, portfolio review",
+      "medianOutcomeSalaryLpa": "₹4 – ₹9 LPA entry level",
+      "growthOutlook": "High (every sector uses analytics)",
+      "riasecVector": {
+        "Realistic": 30,
+        "Investigative": 85,
+        "Artistic": 30,
+        "Social": 40,
+        "Enterprising": 55,
+        "Conventional": 88
+      },
+      "aptitudeWeights": {
+        "Quantitative": 85,
+        "Verbal": 65,
+        "Analytical": 90,
+        "SpatialTechnical": 40,
+        "Creative": 40
+      },
+      "keySkills": [
+        "SQL",
+        "Excel / Spreadsheets",
+        "Power BI / Tableau",
+        "Business Communication"
+      ],
+      "highlights": "One of the most accessible entry points into data careers."
+    },
+    {
+      "id": "career-digital-marketing",
+      "title": "Digital Marketing & Growth Specialist",
+      "category": "CAREER",
+      "domain": "Marketing & Growth",
+      "providerOrPath": "Google / Meta certifications, agency internships, cohort programmes",
+      "duration": "3–6 Months Transition",
+      "feesInrLakhs": 0.6,
+      "feesDisplay": "₹0 – ₹1.5L",
+      "eligibility": "Any background; writing and analytical comfort helps",
+      "entranceExams": "Campaign portfolio, assignments, interviews",
+      "medianOutcomeSalaryLpa": "₹3.5 – ₹8 LPA entry level (higher with proven results)",
+      "growthOutlook": "High (D2C brands, startups, agencies)",
+      "riasecVector": {
+        "Realistic": 25,
+        "Investigative": 55,
+        "Artistic": 72,
+        "Social": 55,
+        "Enterprising": 88,
+        "Conventional": 55
+      },
+      "aptitudeWeights": {
+        "Quantitative": 55,
+        "Verbal": 85,
+        "Analytical": 70,
+        "SpatialTechnical": 35,
+        "Creative": 80
+      },
+      "keySkills": [
+        "Performance Ads",
+        "SEO / Content",
+        "Analytics",
+        "Copywriting"
+      ],
+      "highlights": "Results-driven field where a portfolio can outweigh formal degrees."
+    },
+    {
+      "id": "career-software-dev",
+      "title": "Software Developer (Full-Stack) — Career Switch",
+      "category": "CAREER",
+      "domain": "Technology & Software",
+      "providerOrPath": "Self-study, bootcamps, open-source contributions, internships",
+      "duration": "6–12 Months Transition",
+      "feesInrLakhs": 1,
+      "feesDisplay": "₹0 – ₹2.5L",
+      "eligibility": "Any graduate with consistent coding practice",
+      "entranceExams": "Coding assessments, project reviews, technical interviews",
+      "medianOutcomeSalaryLpa": "₹4 – ₹12 LPA entry level",
+      "growthOutlook": "High (but entry-level hiring is competitive)",
+      "riasecVector": {
+        "Realistic": 60,
+        "Investigative": 85,
+        "Artistic": 45,
+        "Social": 30,
+        "Enterprising": 40,
+        "Conventional": 65
+      },
+      "aptitudeWeights": {
+        "Quantitative": 70,
+        "Verbal": 55,
+        "Analytical": 90,
+        "SpatialTechnical": 70,
+        "Creative": 60
+      },
+      "keySkills": [
+        "JavaScript / TypeScript",
+        "Backend APIs",
+        "Databases",
+        "Git & Deployment"
+      ],
+      "highlights": "Skills-first hiring; demonstrable projects are essential."
+    },
+    {
+      "id": "career-govt-services",
+      "title": "Government Services (UPSC CSE, State PSC, SSC, Banking)",
+      "category": "CAREER",
+      "domain": "Public Administration & Government",
+      "providerOrPath": "UPSC, State PSCs, SSC, IBPS / SBI, RBI Grade B",
+      "duration": "1–3 Years of preparation",
+      "feesInrLakhs": 1.5,
+      "feesDisplay": "₹0 – ₹3L (coaching is optional)",
+      "eligibility": "Any graduate; age limits and attempt limits apply by exam and category",
+      "entranceExams": "UPSC CSE, State PSC, SSC CGL, IBPS PO, RBI Grade B",
+      "medianOutcomeSalaryLpa": "Pay as per 7th CPC (e.g. Level 10 ≈ ₹56,100 basic for Group A entry) + allowances",
+      "growthOutlook": "Stable (job security, highly competitive selection)",
+      "riasecVector": {
+        "Realistic": 35,
+        "Investigative": 70,
+        "Artistic": 30,
+        "Social": 78,
+        "Enterprising": 72,
+        "Conventional": 78
+      },
+      "aptitudeWeights": {
+        "Quantitative": 65,
+        "Verbal": 85,
+        "Analytical": 80,
+        "SpatialTechnical": 30,
+        "Creative": 40
+      },
+      "keySkills": [
+        "Current Affairs",
+        "General Studies",
+        "Essay Writing",
+        "Quantitative Aptitude"
+      ],
+      "highlights": "Public-impact careers with security; selection rates are very low, so keep a backup plan."
+    }
+  ]
+}

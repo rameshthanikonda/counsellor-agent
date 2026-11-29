@@ -1,15 +1,17 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import RichAnswer from "@/components/RichAnswer";
 import {
   ArrowUp,
-  Bell,
+  BarChart3,
+  CalendarRange,
+  Settings,
+  Briefcase,
+  GraduationCap,
   Check,
   Compass,
   Copy,
-  Cpu,
   FileText,
   Headphones,
   Image as ImageIcon,
@@ -21,27 +23,46 @@ import {
   PanelLeftOpen,
   Paperclip,
   Play,
+  FlaskConical,
+  Loader2,
+  Pause,
   Plug,
   Plus,
+  Users,
   Sparkles,
   Square,
   SquarePen,
   User,
   Volume2,
   X,
+  Sun,
+  Moon,
+  RotateCcw,
 } from "lucide-react";
-import CareerVisualCard from "@/components/CareerVisualCard";
-import JourneyPanel from "@/components/JourneyPanel";
+import { useTheme } from "@/lib/theme";
+import { privateStore, setSignedIn } from "@/lib/private-storage";
+import AssessmentResultCard from "@/components/AssessmentResultCard";
+import OptionsTable from "@/components/OptionsTable";
 import PsychometricCard from "@/components/PsychometricCard";
-import ReportPreviewCard from "@/components/ReportPreviewCard";
+import ReportPreviewCard, { fetchReviewUpdate } from "@/components/ReportPreviewCard";
+import NotificationCenter from "@/components/NotificationCenter";
+import FollowUpsPanel from "@/components/FollowUpsPanel";
+import { AutomationConfirm, DocumentFactsCard, OpenLinkCards, SourcesStrip } from "@/components/AnswerExtras";
+import type { Automation } from "@/lib/automation-schedule";
+import { deriveNotices, Notice } from "@/lib/notifications";
 import RoadmapFlowchart from "@/components/RoadmapFlowchart";
 import Sidebar, { SavedSession } from "@/components/Sidebar";
-import { downloadCounsellingReportPDF } from "@/lib/pdf-report";
-import {
-  buildSpokenSegments,
-  getBestHumanFemaleVoices,
-  SpokenSegment,
-} from "@/lib/voice-reader";
+import { getBestHumanFemaleVoices } from "@/lib/voice-reader";
+import { useVoiceReader } from "@/lib/use-voice-reader";
+import { DEFAULT_VOICE, READER_SPEEDS, isReaderVoice } from "@/lib/voices";
+import ActivityTrace, { ActivityStep } from "@/components/ActivityTrace";
+import SettingsDialog, { SettingsTab } from "@/components/settings/SettingsDialog";
+import { stages as journeyStages } from "@/lib/journey";
+/** Starter-chip icons stay neutral; gold is reserved for key moments. */
+const CHIP_TINTS = ["var(--color-zinc-400)", "var(--color-zinc-400)", "var(--color-zinc-400)", "var(--color-zinc-400)"];
+type PluginKey = "webSearch" | "docAnalyzer" | "careerSkills" | "roadmapVisualizer" | "neuralVoice";
+import ProgressDashboard from "@/components/dashboard/ProgressDashboard";
+import ScenarioLab from "@/components/dashboard/ScenarioLab";
 import {
   clearSessionsFromSupabase,
   deleteSessionFromSupabase,
@@ -55,7 +76,7 @@ import {
   signOutFirebase,
   subscribeFirebaseAuth,
 } from "@/lib/firebase";
-import { ChatAttachment, ChatMessage, SessionState } from "@/lib/types";
+import { ActionMilestone, AssessmentSubmission, ChatAttachment, ChatMessage, CounsellingReport, LearnerProfile, SessionState } from "@/lib/types";
 
 const INITIAL_STATE: SessionState = {
   stage: "LEARNER",
@@ -68,35 +89,17 @@ const getActiveSessionStorageKey = (userId?: string | null) =>
   `counsellor_active_session_${userId || "guest"}`;
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
-const SLASH_COMMANDS = [
-  { cmd: "/roadmap", desc: "Generate a 12-month visual career roadmap" },
-  { cmd: "/skillgap", desc: "Analyze missing skills for a target role or degree" },
-  { cmd: "/scholarships", desc: "Find matching scholarships & education loans" },
-  { cmd: "/exams", desc: "Map entrance exams & 12-month prep timeline" },
-];
+/** Presentation-only mapping from config icon names to icons (content itself comes from /api/config). */
+const STARTER_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+  graduation: GraduationCap,
+  briefcase: Briefcase,
+  compass: Compass,
+  sparkles: Sparkles,
+};
 
-const STARTER_PROMPTS = [
-  {
-    title: "College & UG Degrees",
-    prompt:
-      "I just finished 12th grade and want help comparing undergraduate degrees, fees, eligibility, and career outcomes.",
-  },
-  {
-    title: "Master's & MBA",
-    prompt:
-      "I'm a graduate considering an MBA, MS, or specialized master's. Help me evaluate ROI, entrance exams, and fit.",
-  },
-  {
-    title: "Career Switch & Growth",
-    prompt:
-      "I'm working and want to transition into a better-fitting role. Help me assess my profile and build a 12-month roadmap.",
-  },
-  {
-    title: "Strengths Check-in",
-    prompt:
-      "Start with my interactive Interest, Aptitude & Personality psychometric assessment.",
-  },
-];
+interface SpeechRecognitionResultEvent {
+  results: { length: number; [index: number]: { isFinal: boolean; [index: number]: { transcript: string } } };
+}
 
 interface SpeechRecognitionInstance {
   continuous: boolean;
@@ -109,16 +112,6 @@ interface SpeechRecognitionInstance {
   stop: () => void;
 }
 
-interface SpeechRecognitionResultEvent {
-  results: {
-    length: number;
-    [index: number]: {
-      isFinal: boolean;
-      [index: number]: { transcript: string };
-    };
-  };
-}
-
 function createSessionId() {
   return `session-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -129,34 +122,6 @@ function createMessageMeta(prefix: "u" | "a") {
     id: `${prefix}-${now}-${Math.random().toString(36).slice(2, 6)}`,
     timestamp: new Date(now).toISOString(),
   };
-}
-
-async function executeMcpToolCall(
-  toolName: string,
-  args: Record<string, unknown>
-): Promise<{ latencyMs: number; result: string }> {
-  const start = performance.now();
-  try {
-    const res = await fetch("/api/mcp", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: Date.now(),
-        method: "tools/call",
-        params: { name: toolName, arguments: args },
-      }),
-    });
-    const data = await res.json();
-    const latencyMs = Math.round(performance.now() - start);
-    const result = data?.result?.content?.[0]?.text || JSON.stringify(data, null, 2);
-    return { latencyMs, result };
-  } catch {
-    return {
-      latencyMs: Math.round(performance.now() - start),
-      result: "Failed to invoke MCP tool.",
-    };
-  }
 }
 
 function deriveSessionTitle(msgs: ChatMessage[]): string {
@@ -186,11 +151,17 @@ function sanitizeForStorage(msgs: ChatMessage[]): ChatMessage[] {
 
 function readFileAsAttachment(file: File): Promise<ChatAttachment> {
   return new Promise((resolve, reject) => {
-    const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
-    const isImage = file.type.startsWith("image/");
-    const kind: ChatAttachment["kind"] = isPdf ? "pdf" : isImage ? "image" : "text";
-    const mimeType =
-      file.type || (isPdf ? "application/pdf" : isImage ? "image/png" : "text/plain");
+    const lower = file.name.toLowerCase();
+    const isPdf = file.type === "application/pdf" || lower.endsWith(".pdf");
+    const isHeic = /\.(heic|heif)$/.test(lower) || /heic|heif/.test(file.type);
+    const isImage = file.type.startsWith("image/") || isHeic;
+    const isDocx = lower.endsWith(".docx") || file.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    const kind: ChatAttachment["kind"] = isPdf ? "pdf" : isImage ? "image" : isDocx ? "doc" : "text";
+    const mimeType = isDocx
+      ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      : isHeic
+      ? (file.type || (lower.endsWith(".heif") ? "image/heif" : "image/heic"))
+      : file.type || (isPdf ? "application/pdf" : isImage ? "image/png" : "text/plain");
 
     const reader = new FileReader();
     reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
@@ -226,6 +197,7 @@ function readFileAsAttachment(file: File): Promise<ChatAttachment> {
 }
 
 export default function CareerCounsellorPage() {
+  const theme = useTheme();
   const [sessions, setSessions] = useState<SavedSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -244,21 +216,31 @@ export default function CareerCounsellorPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [isListening, setIsListening] = useState(false);
-  const [speakingId, setSpeakingId] = useState<string | null>(null);
-  const [typedPlaceholder, setTypedPlaceholder] = useState("");
 
   const [apiKey, setApiKey] = useState("");
   const [showKeyModal, setShowKeyModal] = useState(false);
   const [tempKey, setTempKey] = useState("");
   const [activeModal, setActiveModal] = useState<
-    "profile" | "mcp" | "plugins" | "progress" | "humanSupport" | "login" | null
+    "profile" | "plugins" | "progress" | "humanSupport" | "login" | "lab" | "settings" | "followups" | null
   >(null);
+  const language = "English";
+  const [voiceName, setVoiceName] = useState(DEFAULT_VOICE);
+  const [voiceRate, setVoiceRate] = useState(1);
+  const [greeting, setGreeting] = useState("Welcome");
+  const [live, setLive] = useState<{ text: string; steps: ActivityStep[] } | null>(null);
+  const [memoryEnabled, setMemoryEnabled] = useState(true);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
+  const [appConfig, setAppConfig] = useState<{
+    languages: string[];
+    starters: { id: string; title: string; desc: string; icon: string; prompt: string }[];
+    slashCommands: { cmd: string; desc: string }[];
+  }>({ languages: ["English"], starters: [], slashCommands: [] });
   const [authUser, setAuthUser] = useState<{
     id: string;
     name: string;
     email?: string;
-    role: "USER" | "ADMIN";
-    provider: "credentials" | "gmail" | "guest";
+    role: "USER" | "COUNSELLOR" | "ADMIN";
+    provider: string;
   } | null>(null);
   const authUserIdRef = useRef<string | null>(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -268,39 +250,22 @@ export default function CareerCounsellorPage() {
   const [authLoading, setAuthLoading] = useState(false);
   const [cookieConsentAccepted, setCookieConsentAccepted] = useState(true);
   const userMenuRef = useRef<HTMLDivElement>(null);
-  const [profileTab, setProfileTab] = useState<
-    "details" | "howItWorks" | "guardrails" | "privacy"
-  >("details");
-  const [mcpTools, setMcpTools] = useState<Array<{ name: string; description: string }>>([]);
-  const [mcpLoading, setMcpLoading] = useState(false);
-  const [mcpRunningTool, setMcpRunningTool] = useState<string | null>(null);
-  const [mcpTestOutput, setMcpTestOutput] = useState<{
-    tool: string;
-    latencyMs: number;
-    result: string;
-  } | null>(null);
   const [enabledPlugins, setEnabledPlugins] = useState<Record<string, boolean>>({
     webSearch: true,
     docAnalyzer: true,
     careerSkills: true,
     roadmapVisualizer: true,
+    neuralVoice: true,
   });
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [readNotifIds, setReadNotifIds] = useState<string[]>([]);
   const [satisfactionScore, setSatisfactionScore] = useState<number | null>(null);
-  const [reviewRequested, setReviewRequested] = useState(false);
-  const notificationsRef = useRef<HTMLDivElement>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  /** Free questions left for a guest (server-counted); null when signed in or not yet known. */
+  const [guestRemaining, setGuestRemaining] = useState<number | null>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
-  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
-  const speechSegmentsRef = useRef<SpokenSegment[]>([]);
-  const speechIndexRef = useRef<number>(0);
-  const speechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const speechSessionRef = useRef<number>(0);
   const composerMenuRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
@@ -332,54 +297,25 @@ export default function CareerCounsellorPage() {
     };
   }, []);
 
-  // Smooth typewriter animation for empty chatbox placeholder
+  // Time-of-day greeting (computed on the client to avoid hydration mismatch)
   useEffect(() => {
-    if (input || isListening) return;
-    const targetText = "Ask anything to Counsellor Agent";
-    let index = 0;
-    let deleting = false;
-    let timeoutId: ReturnType<typeof setTimeout>;
-
-    const tick = () => {
-      if (!deleting) {
-        index++;
-        setTypedPlaceholder(targetText.slice(0, index));
-        if (index >= targetText.length) {
-          deleting = true;
-          timeoutId = setTimeout(tick, 2200);
-          return;
-        }
-        timeoutId = setTimeout(tick, 55);
-      } else {
-        index--;
-        setTypedPlaceholder(targetText.slice(0, index));
-        if (index <= 0) {
-          deleting = false;
-          timeoutId = setTimeout(tick, 500);
-          return;
-        }
-        timeoutId = setTimeout(tick, 28);
-      }
-    };
-
-    timeoutId = setTimeout(tick, 250);
-    return () => clearTimeout(timeoutId);
-  }, [input, isListening]);
+    const h = new Date().getHours();
+    const part = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+    const first = (authUser?.name || sessionState.profile.name || "").split(" ")[0];
+    queueMicrotask(() => setGreeting(first && first !== "Guest" ? `${part}, ${first}` : part));
+  }, [authUser, sessionState.profile.name]);
 
   // Close user menu & notifications popover on outside click
   useEffect(() => {
-    if (!notificationsOpen && !userMenuOpen) return;
+    if (!userMenuOpen) return;
     const handlePointerDown = (e: MouseEvent) => {
-      if (notificationsRef.current && !notificationsRef.current.contains(e.target as Node)) {
-        setNotificationsOpen(false);
-      }
       if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
         setUserMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", handlePointerDown);
     return () => document.removeEventListener("mousedown", handlePointerDown);
-  }, [notificationsOpen, userMenuOpen]);
+  }, [userMenuOpen]);
 
   // Close + quick menu when clicking outside or pressing Escape
   useEffect(() => {
@@ -412,6 +348,27 @@ export default function CareerCounsellorPage() {
         setApiKey(savedKey);
         setTempKey(savedKey);
       }
+      try {
+        const savedVoice = localStorage.getItem("cc_voice");
+        if (isReaderVoice(savedVoice)) setVoiceName(savedVoice);
+        const savedRate = Number(localStorage.getItem("cc_voice_rate"));
+        if ((READER_SPEEDS as readonly number[]).includes(savedRate)) setVoiceRate(savedRate);
+        if (localStorage.getItem("cc_memory") === "off") setMemoryEnabled(false);
+      } catch {
+        // Ignore
+      }
+      fetch("/api/config")
+        .then((r) => r.json())
+        .then((c) => active && setAppConfig({ languages: c.languages || ["English"], starters: c.starters || [], slashCommands: c.slashCommands || [] }))
+        .catch(() => undefined);
+      try {
+        const savedPlugins = JSON.parse(localStorage.getItem("cc_plugins") || "null");
+        if (savedPlugins && typeof savedPlugins === "object") {
+          setEnabledPlugins((prev) => ({ ...prev, ...savedPlugins }));
+        }
+      } catch {
+        // Ignore malformed plugin settings
+      }
 
       // Check cookie consent & restore authenticated session (Firebase Google Redirect or cc_session cookie)
       const hasConsent = document.cookie.includes("cc_consent=accepted");
@@ -421,15 +378,11 @@ export default function CareerCounsellorPage() {
       try {
         const fbResult = await consumeFirebaseRedirectResult();
         const fbUser = fbResult?.user;
-        if (fbUser?.email) {
+        if (fbUser) {
           const syncRes = await fetch("/api/auth", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              mode: "gmail",
-              email: fbUser.email,
-              name: fbUser.displayName || undefined,
-            }),
+            body: JSON.stringify({ mode: "google", idToken: await fbUser.getIdToken() }),
           });
           if (syncRes.ok) {
             const syncJson = await syncRes.json();
@@ -460,13 +413,14 @@ export default function CareerCounsellorPage() {
         // Ignore auth check errors
       }
 
+      setSignedIn(Boolean(resolvedUserId));
       const sessionsKey = getSessionsStorageKey(resolvedUserId);
       const activeKey = getActiveSessionStorageKey(resolvedUserId);
-      const savedActiveId = localStorage.getItem(activeKey) || "";
+      const savedActiveId = privateStore.get(activeKey) || "";
       let loadedSessions: SavedSession[] = [];
 
       try {
-        const raw = localStorage.getItem(sessionsKey);
+        const raw = privateStore.get(sessionsKey);
         if (raw) {
           const parsed = JSON.parse(raw) as SavedSession[];
           if (Array.isArray(parsed)) {
@@ -484,7 +438,7 @@ export default function CareerCounsellorPage() {
           loadedSessions = cloudSessions;
           setSessions(cloudSessions);
           try {
-            localStorage.setItem(sessionsKey, JSON.stringify(cloudSessions));
+            privateStore.set(sessionsKey, JSON.stringify(cloudSessions));
           } catch {
             // Ignore storage quota errors
           }
@@ -503,6 +457,7 @@ export default function CareerCounsellorPage() {
           setMessages(match.messages);
           sessionStateRef.current = match.sessionState;
           setSessionState(match.sessionState);
+          setSatisfactionScore(match.sessionState.satisfactionScore ?? null);
           return;
         }
       }
@@ -514,9 +469,6 @@ export default function CareerCounsellorPage() {
     return () => {
       active = false;
       recognitionRef.current?.stop();
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
     };
   }, []);
 
@@ -527,7 +479,7 @@ export default function CareerCounsellorPage() {
   const persistSessions = (next: SavedSession[]) => {
     setSessions(next);
     try {
-      localStorage.setItem(getSessionsStorageKey(authUserIdRef.current), JSON.stringify(next));
+      privateStore.set(getSessionsStorageKey(authUserIdRef.current), JSON.stringify(next));
     } catch {
       // Ignore storage quota errors
     }
@@ -541,7 +493,7 @@ export default function CareerCounsellorPage() {
       setActiveSessionId(currentId);
     }
     try {
-      localStorage.setItem(getActiveSessionStorageKey(authUserIdRef.current), currentId);
+      privateStore.set(getActiveSessionStorageKey(authUserIdRef.current), currentId);
     } catch {
       // Ignore
     }
@@ -562,7 +514,7 @@ export default function CareerCounsellorPage() {
         ? prev.map((s) => (s.id === currentId ? updatedSession : s))
         : [updatedSession, ...prev];
       try {
-        localStorage.setItem(getSessionsStorageKey(authUserIdRef.current), JSON.stringify(next));
+        privateStore.set(getSessionsStorageKey(authUserIdRef.current), JSON.stringify(next));
       } catch {
         // Ignore storage quota errors
       }
@@ -610,83 +562,13 @@ export default function CareerCounsellorPage() {
     setAttachments((prev) => prev.filter((a) => a.id !== id));
   };
 
-  const stopSpeaking = () => {
-    speechSessionRef.current += 1;
-    if (speechTimerRef.current) {
-      clearTimeout(speechTimerRef.current);
-      speechTimerRef.current = null;
-    }
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    utteranceRef.current = null;
-    speechSegmentsRef.current = [];
-    speechIndexRef.current = 0;
-    setSpeakingId(null);
-  };
-
-  const playSegmentAt = (id: string, index: number, sessionToken: number) => {
-    if (speechSessionRef.current !== sessionToken) return;
-    const segments = speechSegmentsRef.current;
-    if (index >= segments.length) {
-      stopSpeaking();
-      return;
-    }
-
-    const seg = segments[index];
-    speechIndexRef.current = index;
-
-    const utterance = new SpeechSynthesisUtterance(seg.text);
-    const voices = getBestHumanFemaleVoices();
-    if (voices[0]) {
-      utterance.voice = voices[0];
-    }
-
-    utterance.rate = seg.kind === "heading" ? 0.92 : 0.97;
-    utterance.pitch = seg.kind === "heading" ? 1.05 : 1.03;
-
-    utterance.onend = () => {
-      if (speechSessionRef.current !== sessionToken) return;
-      utteranceRef.current = null;
-      speechTimerRef.current = setTimeout(() => {
-        playSegmentAt(id, index + 1, sessionToken);
-      }, seg.pauseAfterMs);
-    };
-
-    utterance.onerror = () => {
-      if (speechSessionRef.current !== sessionToken) return;
-      utteranceRef.current = null;
-      stopSpeaking();
-    };
-
-    utteranceRef.current = utterance;
-    window.speechSynthesis.speak(utterance);
-    window.speechSynthesis.resume();
-  };
-
-  const speakText = (id: string, text: string) => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      setErrorBanner("Text-to-speech is not supported in this browser.");
-      return;
-    }
-
-    if (speakingId === id) {
-      stopSpeaking();
-      return;
-    }
-
-    stopSpeaking();
-    const segments = buildSpokenSegments(text);
-    if (segments.length === 0) return;
-
-    const sessionToken = speechSessionRef.current + 1;
-    speechSessionRef.current = sessionToken;
-    speechSegmentsRef.current = segments;
-    speechIndexRef.current = 0;
-    setSpeakingId(id);
-
-    playSegmentAt(id, 0, sessionToken);
-  };
+  const voice = useVoiceReader({
+    neural: enabledPlugins.neuralVoice !== false,
+    voiceName,
+    rate: voiceRate,
+    onError: (msg) => setErrorBanner(msg),
+  });
+  const stopSpeaking = voice.stop;
 
   const toggleVoiceInput = () => {
     if (isListening) {
@@ -714,7 +596,7 @@ export default function CareerCounsellorPage() {
     const recognition = new SpeechRec();
     recognition.continuous = true;
     recognition.interimResults = true;
-    recognition.lang = "en-US";
+    recognition.lang = "en-IN";
 
     const baseInput = input.trim();
     recognition.onresult = (event) => {
@@ -765,12 +647,13 @@ export default function CareerCounsellorPage() {
     setMessages([]);
     sessionStateRef.current = INITIAL_STATE;
     setSessionState(INITIAL_STATE);
+    setSatisfactionScore(null);
     setAttachments([]);
     setQueuedPrompts([]);
     setErrorBanner(null);
     setInput("");
     try {
-      localStorage.removeItem(getActiveSessionStorageKey(authUserIdRef.current));
+      privateStore.remove(getActiveSessionStorageKey(authUserIdRef.current));
     } catch {
       // Ignore
     }
@@ -791,10 +674,11 @@ export default function CareerCounsellorPage() {
     setMessages(target.messages);
     sessionStateRef.current = target.sessionState;
     setSessionState(target.sessionState);
+    setSatisfactionScore(target.sessionState.satisfactionScore ?? null);
     setAttachments([]);
     setErrorBanner(null);
     try {
-      localStorage.setItem(getActiveSessionStorageKey(authUserIdRef.current), target.id);
+      privateStore.set(getActiveSessionStorageKey(authUserIdRef.current), target.id);
     } catch {
       // Ignore
     }
@@ -849,7 +733,11 @@ export default function CareerCounsellorPage() {
     }
   };
 
-  const executeSend = async (content: string, pendingAttachments: ChatAttachment[]) => {
+  const executeSend = async (
+    content: string,
+    pendingAttachments: ChatAttachment[],
+    extra?: { assessmentSubmission?: AssessmentSubmission }
+  ) => {
     const userMeta = createMessageMeta("u");
     const userMsg: ChatMessage = {
       id: userMeta.id,
@@ -869,74 +757,331 @@ export default function CareerCounsellorPage() {
     setIsLoading(true);
     const controller = new AbortController();
     abortControllerRef.current = controller;
-    const timeoutId = setTimeout(
-      () => controller.abort(),
-      pendingAttachments.length > 0 ? 45000 : 35000
-    );
+    let timedOut = false;
 
-    try {
-      const res = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          sessionId: activeSessionIdRef.current || activeSessionId || "default",
-          messages: updatedMessages.map((m) => ({
-            role: m.role,
-            content: m.content,
-            attachments: m.attachments,
-          })),
-          sessionState: currentState,
-          apiKey: apiKey || undefined,
-        }),
+    setLive({ text: "", steps: [] });
+    // Send a compact history: the server only reads the last 40 messages, and old file bytes are never needed again.
+    const lastUserIdx = updatedMessages.length - 1;
+    const historyFor = (attempt: number) =>
+      updatedMessages.slice(attempt >= 2 ? -12 : -60).map((m) => {
+        const isLatest = m === updatedMessages[lastUserIdx];
+        return {
+          role: m.role,
+          content: (m.content || "").slice(0, attempt >= 2 ? 4000 : 20000),
+          attachments: isLatest || attempt < 2 ? m.attachments : undefined,
+        };
       });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        setErrorBanner(data.message || "Something went wrong. Please try again.");
-        return;
+    /** Transient failures (network, rate limit, server hiccup, cut stream) are retried quietly. */
+    class Retryable extends Error {
+      constructor(message: string, public waitMs = 0) {
+        super(message);
       }
+    }
+    const MAX_ATTEMPTS = 3;
+    let steps: ActivityStep[] = [];
+    let text = "";
+    try {
+      let data: Record<string, unknown> | null = null;
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS && !data; attempt++) {
+        if (attempt > 1) {
+          steps = [...steps.filter((x) => x.id !== "reconnect"), { id: "reconnect", label: "Reconnecting to the counsellor…", status: "start" }];
+          text = "";
+          setLive({ text, steps });
+        }
+        // Each attempt gets its own time limit; the Stop button still cancels everything.
+        const attemptCtl = new AbortController();
+        const onStop = () => attemptCtl.abort();
+        controller.signal.addEventListener("abort", onStop);
+        const timeoutId = setTimeout(() => {
+          timedOut = true;
+          attemptCtl.abort();
+        }, 75000);
+        try {
+          const res = await fetch("/api/chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+            signal: attemptCtl.signal,
+            body: JSON.stringify({
+              sessionId: (activeSessionIdRef.current || activeSessionId || "default").slice(0, 80),
+              messages: historyFor(attempt),
+              sessionState: currentState,
+              apiKey: apiKey || undefined,
+              enabledPlugins,
+              language,
+              memoryEnabled,
+              assessmentSubmission: extra?.assessmentSubmission,
+              stream: true,
+              tzOffset: Math.round(new Date().getTimezoneOffset()),
+            }),
+          });
 
-      const nextState: SessionState = data.sessionState || currentState;
-      if (data.sessionState) {
-        sessionStateRef.current = data.sessionState;
-        setSessionState(data.sessionState);
+          if (!res.ok || !res.body) {
+            const body = await res.json().catch(() => ({}));
+            const wait = Number(String(body.message || "").match(/wait (\d+)s/)?.[1] || 0) * 1000;
+            throw new Retryable(body.message || `HTTP ${res.status}`, res.status === 429 ? Math.min(wait || 5000, 20000) : 1500 * attempt);
+          }
+
+          // Read the Server-Sent Events stream: step (activity), delta (tokens), replace (verified answer), final, error.
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          let failure: string | null = null;
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let idx: number;
+            while ((idx = buffer.indexOf("\n\n")) >= 0) {
+              const block = buffer.slice(0, idx);
+              buffer = buffer.slice(idx + 2);
+              const event = block.match(/^event: (.+)$/m)?.[1];
+              const raw = block.match(/^data: (.+)$/m)?.[1];
+              if (!event || !raw) continue;
+              let payload: Record<string, unknown>;
+              try {
+                payload = JSON.parse(raw);
+              } catch {
+                continue; // a garbled chunk never breaks the answer
+              }
+              if (event === "step") {
+                const i = steps.findIndex((x) => x.id === payload.id);
+                const st: ActivityStep = { id: String(payload.id), label: String(payload.label), status: payload.status as ActivityStep["status"], ms: payload.ms as number };
+                steps = i >= 0 ? steps.map((x, j) => (j === i ? st : x)) : [...steps, st];
+              } else if (event === "delta") text += String(payload.text ?? "");
+              else if (event === "replace") text = String(payload.text ?? "");
+              else if (event === "final") data = payload;
+              else if (event === "error") failure = String(payload.message || "error");
+              setLive({ text, steps });
+            }
+          }
+          if (!data) throw new Retryable(failure || "stream interrupted", 1500 * attempt);
+        } catch (err) {
+          if (controller.signal.aborted) throw err; // the learner pressed Stop
+          if (attempt >= MAX_ATTEMPTS) throw err;
+          const wait = err instanceof Retryable ? err.waitMs : 1500 * attempt;
+          console.warn(`[chat] attempt ${attempt} failed (${err instanceof Error ? err.message : err}); retrying`);
+          timedOut = false;
+          await new Promise((r) => setTimeout(r, wait));
+        } finally {
+          clearTimeout(timeoutId);
+          controller.signal.removeEventListener("abort", onStop);
+        }
       }
+      if (!data) throw new Error("no answer");
+
+      setGuestRemaining(typeof data.guestRemaining === "number" ? data.guestRemaining : null);
+      if (data.loginRequired) setActiveModal("login");
+      const nextState: SessionState = (data.sessionState as SessionState) || currentState;
+      sessionStateRef.current = nextState;
+      setSessionState(nextState);
 
       const assistantMeta = createMessageMeta("a");
       const assistantMsg: ChatMessage = {
         id: assistantMeta.id,
         role: "assistant",
-        content: data.reply,
+        content: String(data.reply || text),
         timestamp: assistantMeta.timestamp,
-        toolUsed: data.toolsUsed,
+        toolUsed: data.toolsUsed as string[],
         showPsychometricWidget: Boolean(data.showPsychometricWidget),
-        shortlistedPreview: data.shortlistedPreview,
-        actionPlanData: data.actionPlanData,
-        careerVisualData: data.careerVisualData,
-        reportData: data.reportData,
+        shortlistedPreview: data.shortlistedPreview as ChatMessage["shortlistedPreview"],
+        comparisonData: data.comparisonData as ChatMessage["comparisonData"],
+        assessmentResult: data.assessmentResult as ChatMessage["assessmentResult"],
+        offline: Boolean(data.offline),
+        actionPlanData: data.actionPlanData as ChatMessage["actionPlanData"],
+        planMeta: data.planMeta as ChatMessage["planMeta"],
+        reportData: data.reportData as ChatMessage["reportData"],
+        activity: data.activity as ChatMessage["activity"],
+        durationMs: data.durationMs as number,
+        memoriesSaved: data.memoriesSaved as string[] | undefined,
+        sources: data.sources as ChatMessage["sources"],
+        openLinks: data.openLinks as ChatMessage["openLinks"],
+        automationCard: data.automationCard as ChatMessage["automationCard"],
+        documentFacts: data.documentFacts as ChatMessage["documentFacts"],
       };
 
       const finalMessages = [...updatedMessages, assistantMsg];
       messagesRef.current = finalMessages;
       setMessages(finalMessages);
       syncCurrentSession(finalMessages, nextState);
-    } catch (err: unknown) {
-      if (err instanceof Error && err.name === "AbortError") {
-        setErrorBanner("Request stopped or timed out. Please try again.");
+    } catch {
+      if (controller.signal.aborted && !timedOut) {
+        setErrorBanner("Stopped. You can ask again any time.");
       } else {
-        setErrorBanner("Network error while contacting the Career Counsellor Agent.");
+        // Every retry failed (offline, or the server is down): answer in the chat instead of a red error.
+        const meta = createMessageMeta("a");
+        const fallback: ChatMessage = {
+          id: meta.id,
+          role: "assistant",
+          content:
+            (text.trim() ? text.trim() + "\n\n---\n\n" : "") +
+            "I couldn't reach the counsellor service just now — this is usually a brief connection drop. Your message and progress are saved. Press **Retry** below or send it again in a moment.",
+          timestamp: meta.timestamp,
+          offline: true,
+        };
+        const finalMessages = [...updatedMessages, fallback];
+        messagesRef.current = finalMessages;
+        setMessages(finalMessages);
+        syncCurrentSession(finalMessages, currentState);
       }
     } finally {
-      clearTimeout(timeoutId);
       abortControllerRef.current = null;
+      setLive(null);
       setIsLoading(false);
     }
   };
 
+  /** Re-ask the last question (after a Limited-mode or connection-fallback answer). */
+  const retryLast = () => {
+    if (isLoading) return;
+    const all = messagesRef.current;
+    let u = all.length - 1;
+    while (u >= 0 && all[u].role !== "user") u--;
+    if (u < 0) return;
+    const q = all[u];
+    messagesRef.current = all.slice(0, u);
+    setMessages(messagesRef.current);
+    setErrorBanner(null);
+    void executeSend(q.content, q.attachments || []);
+  };
+
   const stopGenerating = () => {
     abortControllerRef.current?.abort();
+  };
+
+  const submitAssessment = (submission: AssessmentSubmission) => {
+    if (isLoading) return;
+    setErrorBanner(null);
+    void executeSend("I've completed the career assessment.", [], { assessmentSubmission: submission });
+  };
+
+  /** Apply a counsellor review update (status, notes, approved summary) to the session and its messages. */
+  const handleReportUpdated = (updated: CounsellingReport) => {
+    const nextState: SessionState =
+      sessionStateRef.current.report?.reportId === updated.reportId
+        ? { ...sessionStateRef.current, report: updated }
+        : sessionStateRef.current;
+    const nextMessages = messagesRef.current.map((m) =>
+      m.reportData?.reportId === updated.reportId ? { ...m, reportData: updated } : m
+    );
+    sessionStateRef.current = nextState;
+    setSessionState(nextState);
+    messagesRef.current = nextMessages;
+    setMessages(nextMessages);
+    syncCurrentSession(nextMessages, nextState);
+  };
+
+  // Follow-ups: the learner's scheduled check-ins. Due runs execute whenever the app is open (and hourly via cron).
+  const [automations, setAutomations] = useState<Automation[]>([]);
+  const automationsRef = useRef<Automation[]>([]);
+  useEffect(() => {
+    automationsRef.current = automations;
+  }, [automations]);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/automations")
+      .then((r) => r.json())
+      .then((d) => alive && Array.isArray(d.automations) && setAutomations(d.automations))
+      .catch(() => undefined);
+    const tick = async () => {
+      const now = new Date().toISOString();
+      if (!automationsRef.current.some((a) => a.enabled && a.nextRunAt && a.nextRunAt <= now)) return;
+      try {
+        const res = await fetch("/api/automations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "due", sessionState: sessionStateRef.current }),
+        });
+        const d = await res.json();
+        if (alive && Array.isArray(d.automations)) setAutomations(d.automations);
+      } catch {
+        // offline; next tick
+      }
+    };
+    const t = setInterval(() => void tick(), 60_000);
+    const first = setTimeout(() => void tick(), 4000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+      clearTimeout(first);
+    };
+  }, [authUser?.id]);
+
+  /** Bring a follow-up result into the current conversation so the learner can follow up. */
+  const continueAutomation = (a: Automation, text: string) => {
+    const msg: ChatMessage = {
+      id: `auto-${a.id}-${Date.now()}`,
+      role: "assistant",
+      content: `**Follow-up · ${a.title}**\n\n${text}`,
+      timestamp: new Date().toISOString(),
+    } as ChatMessage;
+    const next = [...messagesRef.current, msg];
+    messagesRef.current = next;
+    setMessages(next);
+    syncCurrentSession(next, sessionStateRef.current);
+    requestAnimationFrame(() => document.querySelector("main")?.scrollTo({ top: 1e9, behavior: "smooth" }));
+  };
+
+  // Notifications derived from the learner's live state (exam countdowns, quarter deadlines, counsellor decisions).
+  // Clock lives on the client only (dates must not be read during prerender); refreshed hourly so countdowns stay current.
+  const [noticeClock, setNoticeClock] = useState<number | null>(null);
+  useEffect(() => {
+    setNoticeClock(Date.now());
+    const t = setInterval(() => setNoticeClock(Date.now()), 3_600_000);
+    return () => clearInterval(t);
+  }, []);
+  const notices = useMemo(() => (noticeClock ? deriveNotices(sessionState, new Date(noticeClock), automations) : []), [sessionState, noticeClock, automations]);
+  const handleNoticeAction = (n: Notice) => {
+    if (!n.action) return;
+    if (n.action.fill) {
+      setInput(n.action.prompt);
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(el.value.length, el.value.length);
+        }
+      });
+    } else void sendMessage(n.action.prompt);
+  };
+  const handleNoticeOpen = (target: NonNullable<Notice["open"]>) => {
+    if (target === "journey") return setActiveModal("progress");
+    if (target === "followups") return setActiveModal("followups");
+    const cards = document.querySelectorAll("[data-report-card]");
+    cards[cards.length - 1]?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+
+  // While a report is with the counsellor, check for their decision in the background.
+  const pendingReport = sessionState.report?.reviewStatus === "PENDING_REVIEW" ? sessionState.report : null;
+  useEffect(() => {
+    if (!pendingReport) return;
+    let alive = true;
+    const tick = async () => {
+      try {
+        const updated = await fetchReviewUpdate(pendingReport);
+        if (alive && updated && updated.reviewStatus !== "PENDING_REVIEW") handleReportUpdated(updated);
+      } catch {
+        // offline; try again next tick
+      }
+    };
+    const t = setInterval(() => void tick(), 30_000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingReport?.reportId]);
+
+  const handleRateSatisfaction = (score: number, comment?: string) => {
+    setSatisfactionScore(score);
+    const nextState = { ...sessionStateRef.current, satisfactionScore: score };
+    sessionStateRef.current = nextState;
+    setSessionState(nextState);
+    if (messagesRef.current.length > 0) syncCurrentSession(messagesRef.current, nextState);
+    void fetch("/api/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId: activeSessionIdRef.current || "default", score, comment }),
+    }).catch(() => {});
   };
 
   // Automatically process queued prompts as soon as current response finishes
@@ -1007,53 +1152,67 @@ export default function CareerCounsellorPage() {
     setErrorBanner(null);
   };
 
-  const openMcpModal = async () => {
-    setActiveModal("mcp");
-    setMcpLoading(true);
-    try {
-      const res = await fetch("/api/mcp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-      });
-      const data = await res.json();
-      if (data?.result?.tools) {
-        setMcpTools(data.result.tools);
+  const togglePlugin = (key: PluginKey, next: boolean) => {
+    setEnabledPlugins((prev) => {
+      const updated = { ...prev, [key]: next };
+      try {
+        localStorage.setItem("cc_plugins", JSON.stringify(updated));
+      } catch {
+        // Ignore storage errors
       }
+      return updated;
+    });
+    if (key === "neuralVoice") voice.stop();
+  };
+
+  const saveVoicePref = (key: "cc_voice" | "cc_voice_rate", value: string) => {
+    try {
+      localStorage.setItem(key, value);
     } catch {
-      // Ignore fetch errors
-    } finally {
-      setMcpLoading(false);
+      // Ignore storage errors
     }
   };
 
-  const runMcpToolTest = async (toolName: string) => {
-    setMcpRunningTool(toolName);
-    const sampleArgs: Record<string, Record<string, unknown>> = {
-      assess_psychometric_profile: {
-        researchAndAnalysis: 5,
-        creativeDesign: 4,
-        quantComfort: 4,
-        technicalSpatialComfort: 5,
-      },
-      match_courses_and_careers: {
-        learnerType: sessionState.profile.learnerType || "UG_STUDENT",
-        budgetInrLakhs: sessionState.profile.budgetInrLakhs || 15,
-        limit: 2,
-      },
-      generate_12_month_roadmap: {
-        learnerType: sessionState.profile.learnerType || "UG_STUDENT",
-      },
-      run_career_skill: {
-        skillName: "scholarship_and_loan_matcher",
-        targetCourseOrRole: "B.Tech",
-        budgetInrLakhs: 10,
-      },
-    };
+  /** Tick or untick a task in the active 12-month plan (persisted with the session). */
+  const handleToggleTask = (quarter: ActionMilestone["quarter"], taskIndex: number) => {
+    const plan = sessionStateRef.current.actionPlan;
+    if (!plan) return;
+    const nextPlan = plan.map((m) => {
+      if (m.quarter !== quarter) return m;
+      const done = new Set(m.tasksDone || []);
+      if (done.has(taskIndex)) done.delete(taskIndex);
+      else done.add(taskIndex);
+      const tasksDone = Array.from(done).sort((a, b) => a - b);
+      const status: ActionMilestone["status"] =
+        tasksDone.length === m.tasks.length ? "done" : tasksDone.length > 0 ? "in_progress" : m.status === "blocked" ? "blocked" : "not_started";
+      return { ...m, tasksDone, status };
+    });
+    const nextState = { ...sessionStateRef.current, actionPlan: nextPlan };
+    sessionStateRef.current = nextState;
+    setSessionState(nextState);
+    syncCurrentSession(messagesRef.current, nextState);
+  };
 
-    const output = await executeMcpToolCall(toolName, sampleArgs[toolName] || {});
-    setMcpTestOutput({ tool: toolName, ...output });
-    setMcpRunningTool(null);
+  const handleApplyScenario = (profile: LearnerProfile, summary: string) => {
+    const nextState = { ...sessionStateRef.current, profile };
+    sessionStateRef.current = nextState;
+    setSessionState(nextState);
+    setActiveModal(null);
+    void sendMessage(`I explored a scenario in the Scenario Lab (${summary}). Re-rank my options for this profile and tell me what changed and why.`);
+  };
+
+  /** Send a full prompt, or prefill the composer when the prompt ends with a space (needs the learner's input). */
+  const promptOrPrefill = (prompt: string) => {
+    setActiveModal(null);
+    if (!prompt || prompt.endsWith(" ")) {
+      setInput(prompt);
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+        adjustTextarea();
+      });
+    } else {
+      void sendMessage(prompt);
+    }
   };
 
   const acceptCookies = () => {
@@ -1075,11 +1234,8 @@ export default function CareerCounsellorPage() {
 
     try {
       const fbResult = await signInWithGooglePopup();
-      if (fbResult?.user?.email) {
-        await handleAuthSubmit("gmail", {
-          email: fbResult.user.email,
-          name: fbResult.user.displayName || undefined,
-        });
+      if (fbResult?.user) {
+        await handleAuthSubmit("google", { idToken: await fbResult.user.getIdToken() });
       }
     } catch (err: unknown) {
       setAuthError(err instanceof Error ? err.message : "Firebase Google sign-in failed.");
@@ -1090,12 +1246,14 @@ export default function CareerCounsellorPage() {
 
   const switchUserWorkspace = async (userId: string | null) => {
     authUserIdRef.current = userId;
+    setSignedIn(Boolean(userId));
+    if (userId) setGuestRemaining(null);
     const sessionsKey = getSessionsStorageKey(userId);
     const activeKey = getActiveSessionStorageKey(userId);
     let nextSessions: SavedSession[] = [];
 
     try {
-      const raw = localStorage.getItem(sessionsKey);
+      const raw = privateStore.get(sessionsKey);
       if (raw) {
         const parsed = JSON.parse(raw) as SavedSession[];
         if (Array.isArray(parsed)) nextSessions = parsed;
@@ -1109,7 +1267,7 @@ export default function CareerCounsellorPage() {
       if (cloudSessions) {
         nextSessions = cloudSessions;
         try {
-          localStorage.setItem(sessionsKey, JSON.stringify(cloudSessions));
+          privateStore.set(sessionsKey, JSON.stringify(cloudSessions));
         } catch {
           // Ignore quota errors
         }
@@ -1117,7 +1275,7 @@ export default function CareerCounsellorPage() {
     }
 
     setSessions(nextSessions);
-    const savedActiveId = localStorage.getItem(activeKey) || "";
+    const savedActiveId = privateStore.get(activeKey) || "";
     const match = savedActiveId ? nextSessions.find((s) => s.id === savedActiveId) : undefined;
 
     if (match) {
@@ -1143,17 +1301,13 @@ export default function CareerCounsellorPage() {
   useEffect(() => {
     let active = true;
     const unsubscribe = subscribeFirebaseAuth(async (fbUser) => {
-      if (!active || !fbUser?.email) return;
+      if (!active || !fbUser) return;
       if (authUserIdRef.current) return;
       try {
         const syncRes = await fetch("/api/auth", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            mode: "gmail",
-            email: fbUser.email,
-            name: fbUser.displayName || undefined,
-          }),
+          body: JSON.stringify({ mode: "google", idToken: await fbUser.getIdToken() }),
         });
         if (syncRes.ok) {
           const syncJson = await syncRes.json();
@@ -1172,10 +1326,7 @@ export default function CareerCounsellorPage() {
     };
   }, []);
 
-  const handleAuthSubmit = async (
-    mode: "credentials" | "gmail",
-    override?: { email?: string; name?: string }
-  ) => {
+  const handleAuthSubmit = async (mode: "credentials" | "google", override?: { idToken?: string }) => {
     setAuthError(null);
     setAuthLoading(true);
     try {
@@ -1185,11 +1336,7 @@ export default function CareerCounsellorPage() {
         body: JSON.stringify(
           mode === "credentials"
             ? { mode: "credentials", email: loginEmail, password: loginPassword }
-            : {
-                mode: "gmail",
-                email: override?.email || loginEmail || "student@gmail.com",
-                name: override?.name,
-              }
+            : { mode: "google", idToken: override?.idToken }
         ),
       });
       const data = await res.json();
@@ -1225,67 +1372,22 @@ export default function CareerCounsellorPage() {
   };
 
   const canSend = Boolean(input.trim()) || attachments.length > 0;
+  const latestPlanMessageId = [...messages].reverse().find((m) => m.actionPlanData)?.id;
+  const currentStage = (() => {
+    if (messages.length === 0) return null;
+    const st = journeyStages(sessionState);
+    const index = st.findIndex((x) => !x.done);
+    return index < 0 ? { index: 5, label: "Complete" } : { index, label: st[index].label };
+  })();
   const isSlashInput = input.startsWith("/");
   const slashMatch = isSlashInput ? input.match(/^(\/\S*)([\s\S]*)$/) : null;
   const matchingSlashCommands =
     isSlashInput && !input.includes(" ")
-      ? SLASH_COMMANDS.filter((s) => s.cmd.startsWith(input.toLowerCase()))
+      ? appConfig.slashCommands.filter((s) => s.cmd.startsWith(input.toLowerCase()))
       : [];
 
-  const notifications = [
-    ...(sessionState.report
-      ? [
-          {
-            id: "notif-report",
-            title: "Career Counselling Report Ready",
-            desc: `Report ${sessionState.report.reportId} is ready to download.`,
-          },
-        ]
-      : []),
-    ...(sessionState.psychometricScores?.assessmentCompleted
-      ? [
-          {
-            id: "notif-assess",
-            title: `Assessment Completed (${sessionState.psychometricScores.topHollandCode})`,
-            desc: "Your strengths profile has been applied to course matching.",
-          },
-        ]
-      : []),
-    ...(sessionState.actionPlan && sessionState.actionPlan.length > 0
-      ? [
-          {
-            id: "notif-plan",
-            title: "12-Month Action Plan Ready",
-            desc: "View or download your visual Q1–Q4 roadmap flowchart.",
-          },
-        ]
-      : []),
-    ...(reviewRequested
-      ? [
-          {
-            id: "notif-review",
-            title: "Human Counsellor Review Requested",
-            desc: "Your session dossier is queued for human checkpoint review.",
-          },
-        ]
-      : []),
-    {
-      id: "notif-welcome",
-      title: "Counsellor Workspace Active",
-      desc: "Ask any question, upload a PDF/image, or run an assessment.",
-    },
-  ];
-
-  const unreadCount = notifications.filter((n) => !readNotifIds.includes(n.id)).length;
-  const markAllNotificationsRead = () => {
-    setReadNotifIds(notifications.map((n) => n.id));
-  };
-  const markNotificationRead = (id: string) => {
-    setReadNotifIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
-  };
-
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-black text-zinc-100">
+    <div className="flex h-screen w-full overflow-hidden text-zinc-100">
       {/* Sidebar */}
       <Sidebar
         desktopOpen={desktopSidebarOpen}
@@ -1300,164 +1402,99 @@ export default function CareerCounsellorPage() {
         onDeleteSession={handleDeleteSession}
         onNewChat={handleNewChat}
         onQuickPrompt={(prompt) => sendMessage(prompt)}
-        onDownloadReport={() => {
-          if (sessionState.report) {
-            downloadCounsellingReportPDF(sessionState.report);
-          }
-        }}
-        hasReport={Boolean(sessionState.report)}
         onOpenProfile={() => {
-          setProfileTab("details");
-          setActiveModal("profile");
+          setSettingsTab("personalization");
+          setActiveModal("settings");
         }}
-        onOpenMcp={() => void openMcpModal()}
-        onOpenPlugins={() => setActiveModal("plugins")}
+        onOpenLab={() => setActiveModal("lab")}
+        onOpenPlugins={() => {
+          setSettingsTab("connectors");
+          setActiveModal("settings");
+        }}
         onOpenProgress={() => setActiveModal("progress")}
-        onOpenHumanSupport={() => {
-          setReviewRequested(false);
-          setActiveModal("humanSupport");
-        }}
+        onOpenFollowUps={() => setActiveModal("followups")}
+        followUpCount={automations.filter((x) => x.enabled).length}
+        onOpenHumanSupport={() => setActiveModal("humanSupport")}
       />
 
       {/* Main Chat Area */}
-      <div className="flex-1 flex flex-col min-w-0 h-full bg-black">
-        {/* Minimal Top Header */}
-        <header className="shrink-0 h-14 px-3 sm:px-5 flex items-center justify-between border-b border-zinc-900 bg-black/90 backdrop-blur-md z-10">
-          <div className="flex items-center gap-2">
-            {/* Mobile drawer toggle */}
+      <div className="flex-1 flex flex-col min-w-0 h-full">
+        {/* Top bar */}
+        <header className="shrink-0 h-14 px-3 sm:px-4 flex items-center justify-between z-10">
+          <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(true)}
-              className="md:hidden p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-zinc-900 active:scale-95 transition cursor-pointer"
+              className="md:hidden p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 transition cursor-pointer"
               aria-label="Open menu"
             >
               <Menu className="w-5 h-5" />
             </button>
-
-            {/* Desktop sidebar reopen + quick new chat when collapsed */}
             {!desktopSidebarOpen && (
-              <div className="hidden md:flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setDesktopSidebarOpen(true)}
-                  className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-zinc-900 active:scale-95 transition cursor-pointer"
-                  title="Open sidebar"
-                  aria-label="Open sidebar"
-                >
+              <div className="hidden md:flex items-center gap-0.5">
+                <button type="button" onClick={() => setDesktopSidebarOpen(true)} className="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 transition cursor-pointer" aria-label="Open sidebar" title="Open sidebar">
                   <PanelLeftOpen className="w-4 h-4" />
                 </button>
-                <button
-                  type="button"
-                  onClick={handleNewChat}
-                  className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-zinc-900 active:scale-95 transition cursor-pointer"
-                  title="New chat"
-                  aria-label="New chat"
-                >
+                <button type="button" onClick={handleNewChat} className="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 transition cursor-pointer" aria-label="New chat" title="New chat">
                   <SquarePen className="w-4 h-4" />
                 </button>
               </div>
             )}
-
-            <span className="font-semibold text-sm sm:text-base tracking-tight text-white">
-              Career Counsellor
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <div ref={notificationsRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setNotificationsOpen((prev) => !prev)}
-                className="relative p-2 rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-300 hover:text-white hover:bg-zinc-900 active:scale-95 transition cursor-pointer"
-                title="Notifications"
-                aria-label="Notifications"
-              >
-                <Bell className="w-4 h-4" />
-                {unreadCount > 0 && (
-                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                )}
-              </button>
-
-              {notificationsOpen && (
-                <div className="absolute right-0 mt-2 w-72 sm:w-80 rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl p-2 z-30">
-                  <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-zinc-900 mb-1.5">
-                    <span className="text-xs font-semibold text-white">
-                      Notifications {unreadCount > 0 ? `(${unreadCount})` : ""}
-                    </span>
-                    {unreadCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={markAllNotificationsRead}
-                        className="text-[11px] font-medium text-emerald-400 hover:text-emerald-300 cursor-pointer"
-                      >
-                        Mark all as read
-                      </button>
-                    )}
-                  </div>
-                  <div className="space-y-1 max-h-64 overflow-y-auto">
-                    {notifications.map((n) => {
-                      const isRead = readNotifIds.includes(n.id);
-                      return (
-                        <div
-                          key={n.id}
-                          className={`p-2.5 rounded-xl border transition ${
-                            isRead
-                              ? "bg-black/40 border-zinc-900/60 opacity-65"
-                              : "bg-black/90 border-zinc-800"
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="text-xs font-medium text-zinc-100">{n.title}</div>
-                            {!isRead && (
-                              <button
-                                type="button"
-                                onClick={() => markNotificationRead(n.id)}
-                                className="text-[10px] text-emerald-400 hover:underline shrink-0 cursor-pointer"
-                              >
-                                Mark read
-                              </button>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-zinc-400 mt-0.5">{n.desc}</div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
+            <div className="flex items-center gap-2 min-w-0 pl-1">
+              <span className="text-[17px] font-semibold text-zinc-100 whitespace-nowrap">Career Counsellor</span>
+              {messages.length > 0 && currentStage && (
+                <span className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-zinc-800 text-xs text-zinc-300 whitespace-nowrap">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  Stage {currentStage.index + 1} of 6 · {currentStage.label}
+                </span>
               )}
             </div>
+          </div>
 
-            {/* Login / User Account Button (right after Notifications) */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveModal("progress")}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-zinc-700 text-sm text-zinc-200 hover:bg-zinc-800 transition cursor-pointer"
+            >
+              <BarChart3 className="w-4 h-4" /> Journey
+            </button>
+            <button
+              type="button"
+              onClick={() => theme.setTheme(theme.resolved === "dark" ? "light" : "dark")}
+              aria-label={theme.resolved === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              title={theme.resolved === "dark" ? "Light mode" : "Dark mode"}
+              className="w-9 h-9 inline-flex items-center justify-center rounded-full text-zinc-300 hover:bg-zinc-800 transition cursor-pointer"
+            >
+              {theme.resolved === "dark" ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
+            </button>
+            <NotificationCenter
+              notices={notices}
+              storageKey={`cc_notices_${authUser?.id || "guest"}`}
+              onAction={handleNoticeAction}
+              onOpen={handleNoticeOpen}
+            />
             {authUser ? (
               <div ref={userMenuRef} className="relative">
                 <button
                   type="button"
                   onClick={() => setUserMenuOpen((prev) => !prev)}
-                  className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-xs font-medium text-zinc-100 transition cursor-pointer"
+                  className="w-8 h-8 rounded-full bg-zinc-800 text-zinc-100 text-sm font-medium flex items-center justify-center hover:bg-zinc-700 transition cursor-pointer"
+                  aria-label="Account menu"
                 >
-                  <span className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-[11px] font-semibold">
-                    {authUser.name.charAt(0).toUpperCase()}
-                  </span>
-                  <span className="hidden sm:inline max-w-[110px] truncate">{authUser.name}</span>
+                  {authUser.name.charAt(0).toUpperCase()}
                 </button>
-
                 {userMenuOpen && (
-                  <div className="absolute right-0 mt-2 w-56 rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl p-1.5 z-30">
-                    <div className="px-3 py-2 border-b border-zinc-900 mb-1">
-                      <div className="text-xs font-semibold text-white truncate">
-                        {authUser.name}
-                      </div>
-                      <div className="text-[11px] text-zinc-500 truncate">
-                        {authUser.email || `${authUser.provider} session`}
-                      </div>
+                  <div className="absolute right-0 mt-2 w-60 rounded-xl border border-zinc-800 bg-zinc-900 shadow-2xl p-1.5 z-30">
+                    <div className="px-3 py-2 border-b border-zinc-800 mb-1">
+                      <div className="text-sm text-zinc-100 truncate">{authUser.name}</div>
+                      <div className="text-xs text-zinc-500 truncate">{authUser.email || authUser.provider}</div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleLogout()}
-                      className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs text-zinc-300 hover:text-white hover:bg-zinc-900 transition cursor-pointer"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      Sign out
+                    <button type="button" onClick={() => { setUserMenuOpen(false); setSettingsTab("general"); setActiveModal("settings"); }} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800 transition cursor-pointer">
+                      <Settings className="w-4 h-4" /> Settings
+                    </button>
+                    <button type="button" onClick={() => void handleLogout()} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800 transition cursor-pointer">
+                      <LogOut className="w-4 h-4" /> Sign out
                     </button>
                   </div>
                 )}
@@ -1469,9 +1506,9 @@ export default function CareerCounsellorPage() {
                   setAuthError(null);
                   setActiveModal("login");
                 }}
-                className="px-3.5 py-1.5 rounded-xl bg-white text-black hover:bg-zinc-200 text-xs font-semibold transition cursor-pointer active:scale-95"
+                className="px-4 py-1.5 rounded-full bg-white text-black hover:bg-zinc-200 text-sm font-medium transition cursor-pointer"
               >
-                Login
+                Log in
               </button>
             )}
           </div>
@@ -1481,30 +1518,41 @@ export default function CareerCounsellorPage() {
         <main className="flex-1 overflow-y-auto px-5 sm:px-8 scroll-smooth">
           <div className="max-w-3xl mx-auto py-8">
             {messages.length === 0 ? (
-              <div className="flex flex-col items-center justify-center min-h-[64vh] text-center px-2">
-                <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white animate-fade-up">
-                  Where should we start?
+              <div className="flex flex-col items-center justify-center min-h-[62vh] text-center px-2">
+                <h1 className="font-display text-[32px] sm:text-[38px] font-normal tracking-tight text-zinc-100 animate-fade-up">
+                  {greeting}
                 </h1>
-                <p
-                  className="mt-2.5 text-sm text-zinc-400 max-w-md leading-relaxed animate-fade-up"
-                  style={{ animationDelay: "60ms" }}
-                >
-                  Share your goals or pick a topic below to begin.
+                <p className="mt-3 text-[15px] text-zinc-400 max-w-md leading-relaxed animate-fade-up" style={{ animationDelay: "60ms" }}>
+                  Tell me where you are today. I&apos;ll help you choose the right course or career and turn it into a plan you can follow.
                 </p>
-
-                {/* Clean clickable names — small staggered animation, no icons or arrows */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full max-w-xl mt-8">
-                  {STARTER_PROMPTS.map((item, idx) => (
-                    <button
-                      key={item.title}
-                      type="button"
-                      onClick={() => sendMessage(item.prompt)}
-                      style={{ animationDelay: `${110 + idx * 60}ms` }}
-                      className="animate-fade-up px-5 py-3.5 rounded-2xl border border-zinc-800/90 bg-zinc-950 hover:bg-zinc-900 hover:border-zinc-700 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-white/[0.03] active:scale-[0.98] transition-all duration-200 ease-out text-sm font-medium text-zinc-200 hover:text-white cursor-pointer"
-                    >
-                      {item.title}
-                    </button>
-                  ))}
+                <div className="mt-8 flex flex-wrap justify-center gap-2 max-w-2xl">
+                  {appConfig.starters.map((item, idx) => {
+                    const Icon = STARTER_ICONS[item.icon] || Sparkles;
+                    const tint = CHIP_TINTS[idx % CHIP_TINTS.length];
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        title={item.desc}
+                        onClick={() => sendMessage(item.prompt)}
+                        style={{ animationDelay: `${100 + idx * 50}ms` }}
+                        className="animate-fade-up inline-flex items-center gap-2 px-4 py-2.5 rounded-full border border-zinc-700/80 bg-transparent hover:bg-zinc-800 text-sm text-zinc-300 hover:text-zinc-100 transition cursor-pointer"
+                      >
+                        <span className="inline-flex" style={{ color: tint }}>
+                          <Icon className="w-4 h-4" />
+                        </span>
+                        {item.title}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal("lab")}
+                    style={{ animationDelay: "320ms" }}
+                    className="animate-fade-up inline-flex items-center gap-2 px-4 py-2.5 rounded-full border border-zinc-700/80 hover:bg-zinc-800 text-sm text-zinc-300 hover:text-zinc-100 transition cursor-pointer"
+                  >
+                    <FlaskConical className="w-4 h-4" style={{ color: CHIP_TINTS[2] }} /> Scenario Lab
+                  </button>
                 </div>
               </div>
             ) : (
@@ -1512,23 +1560,16 @@ export default function CareerCounsellorPage() {
                 {messages.map((msg) => (
                   <div
                     key={msg.id}
-                    className={`group flex gap-4 ${
-                      msg.role === "user" ? "justify-end" : "justify-start"
-                    }`}
+                    className={`group flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
                   >
-                    {msg.role === "assistant" && (
-                      <div className="w-8 h-8 rounded-full border border-zinc-800 bg-zinc-950 text-white flex items-center justify-center shrink-0 mt-0.5">
-                        <Compass className="w-4 h-4" />
-                      </div>
-                    )}
 
                     <div
                       className={
                         msg.role === "user"
                           ? msg.attachments && msg.attachments.length > 0 && !msg.content
                             ? "max-w-[82%] space-y-2"
-                            : "max-w-[82%] rounded-3xl bg-zinc-900 border border-zinc-800/80 px-4 py-2.5 text-sm text-zinc-100"
-                          : "flex-1 min-w-0 text-[15px] text-zinc-200"
+                            : "max-w-[70%] rounded-3xl bg-zinc-900 px-5 py-2.5 text-[15px] leading-relaxed text-zinc-100"
+                          : "flex-1 min-w-0 text-zinc-100"
                       }
                     >
                       {msg.role === "user" ? (
@@ -1536,7 +1577,7 @@ export default function CareerCounsellorPage() {
                           {msg.attachments && msg.attachments.length > 0 && (
                             <div className="flex flex-wrap justify-end gap-2">
                               {msg.attachments.map((att) =>
-                                att.kind === "image" && att.data ? (
+                                att.kind === "image" && att.data && !/hei[cf]/.test(att.mimeType) ? (
                                   <div
                                     key={att.id}
                                     className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 max-w-[240px]"
@@ -1606,100 +1647,128 @@ export default function CareerCounsellorPage() {
                         </div>
                       ) : (
                         <>
+                          {msg.activity && msg.activity.length > 0 && <ActivityTrace steps={msg.activity} durationMs={msg.durationMs} />}
+                          {msg.offline && (
+                            <div className="mb-2 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-amber-900/60 bg-amber-950/30 text-[10px] font-medium text-amber-400">
+                              Quick answer · full AI answer available on Retry
+                            </div>
+                          )}
+                          {msg.documentFacts && msg.documentFacts.length > 0 && <DocumentFactsCard facts={msg.documentFacts} />}
                           <div className="prose-chat">
-                            <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                              {msg.content}
-                            </ReactMarkdown>
+                            <RichAnswer text={msg.content} />
                           </div>
 
                           {msg.showPsychometricWidget && (
                             <PsychometricCard
+                              draftKey={msg.id}
                               disabled={isLoading}
-                              onSubmit={(summaryText) => sendMessage(summaryText)}
+                              completed={messages
+                                .slice(messages.findIndex((m) => m.id === msg.id) + 1)
+                                .some((m) => m.assessmentResult || m.showPsychometricWidget)}
+                              onSubmit={submitAssessment}
                             />
                           )}
 
-                          {msg.actionPlanData && (
-                            <RoadmapFlowchart milestones={msg.actionPlanData} />
+                          {msg.assessmentResult && <AssessmentResultCard scores={msg.assessmentResult} />}
+
+                          {msg.shortlistedPreview && msg.shortlistedPreview.length > 0 && (
+                            <OptionsTable options={msg.shortlistedPreview} mode="shortlist" onAction={(prompt) => void sendMessage(prompt)} />
                           )}
 
-                          {msg.careerVisualData && (
-                            <CareerVisualCard data={msg.careerVisualData} />
+                          {msg.comparisonData && (
+                            <OptionsTable options={msg.comparisonData.options} mode="compare" />
                           )}
 
-                          {msg.reportData && <ReportPreviewCard report={msg.reportData} />}
+                          {msg.actionPlanData &&
+                            (msg.id === latestPlanMessageId && sessionState.actionPlan ? (
+                              <RoadmapFlowchart milestones={sessionState.actionPlan} meta={sessionState.planMeta || msg.planMeta} onToggleTask={handleToggleTask} />
+                            ) : (
+                              <RoadmapFlowchart milestones={msg.actionPlanData} meta={msg.planMeta} />
+                            ))}
 
-                          {/* Interactive Message Actions: Copy + Read Aloud + Simplify + Visual */}
-                          <div className="mt-3 pt-2 flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleCopyMessage(msg.id, msg.content)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] text-zinc-500 hover:text-zinc-100 hover:bg-zinc-900 transition cursor-pointer"
-                              title="Copy response"
-                            >
-                              {copiedId === msg.id ? (
-                                <>
-                                  <Check className="w-3.5 h-3.5 text-zinc-200" />
-                                  <span className="text-zinc-200">Copied</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3.5 h-3.5" />
-                                  <span>Copy</span>
-                                </>
-                              )}
-                            </button>
+                          {msg.reportData && (
+                            <ReportPreviewCard
+                              report={msg.reportData}
+                              sessionId={activeSessionId}
+                              sessionState={sessionState}
+                              onReportUpdated={handleReportUpdated}
+                            />
+                          )}
 
-                            <button
-                              type="button"
-                              onClick={() => speakText(msg.id, msg.content)}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] transition cursor-pointer ${
-                                speakingId === msg.id
-                                  ? "text-white bg-zinc-800"
-                                  : "text-zinc-500 hover:text-zinc-100 hover:bg-zinc-900"
-                              }`}
-                              title={speakingId === msg.id ? "Stop reading" : "Read aloud"}
-                            >
-                              {speakingId === msg.id ? (
-                                <>
-                                  <Square className="w-3 h-3 fill-current" />
-                                  <span>Stop</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Volume2 className="w-3.5 h-3.5" />
-                                  <span>Read</span>
-                                </>
-                              )}
-                            </button>
+                          {msg.openLinks && msg.openLinks.length > 0 && <OpenLinkCards links={msg.openLinks} />}
+                          {msg.automationCard && <AutomationConfirm card={msg.automationCard} onManage={() => setActiveModal("followups")} />}
+                          {msg.sources && msg.sources.length > 0 && <SourcesStrip sources={msg.sources} />}
 
-                            <button
-                              type="button"
-                              onClick={() =>
-                                sendMessage(
-                                  "Explain your previous response in very simple, everyday words with a short example."
-                                )
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] text-zinc-500 hover:text-zinc-100 hover:bg-zinc-900 transition cursor-pointer"
-                              title="Explain in simpler terms"
-                            >
-                              <Sparkles className="w-3 h-3" />
-                              <span>Explain simply</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                sendMessage(
-                                  "Show this as a visual roadmap or clean comparison table so it is easy to understand."
-                                )
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] text-zinc-500 hover:text-zinc-100 hover:bg-zinc-900 transition cursor-pointer"
-                              title="Show as visual roadmap or table"
-                            >
-                              <ImageIcon className="w-3 h-3" />
-                              <span>Visual view</span>
-                            </button>
+                          {/* Message actions (icon-only, Claude-style) */}
+                          <div
+                            className={`mt-2 flex items-center gap-0.5 transition-opacity ${
+                              msg.id === messages[messages.length - 1]?.id ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+                            }`}
+                          >
+                            {[
+                              ...(msg.offline && msg.id === messages[messages.length - 1]?.id
+                                ? [{ key: "retry", label: "Retry", icon: <RotateCcw className="w-4 h-4" />, onClick: retryLast }]
+                                : []),
+                              {
+                                key: "copy",
+                                label: copiedId === msg.id ? "Copied" : "Copy",
+                                icon: copiedId === msg.id ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />,
+                                onClick: () => void handleCopyMessage(msg.id, msg.content),
+                              },
+                              {
+                                key: "read",
+                                label: voice.speakingId === msg.id ? "Stop reading" : "Read aloud",
+                                icon:
+                                  voice.speakingId === msg.id ? (
+                                    voice.status === "loading" ? (
+                                      <Loader2 className="w-4 h-4 animate-spin" />
+                                    ) : (
+                                      <span className="flex items-end gap-[2px] h-3.5" aria-hidden>
+                                        {[0, 1, 2, 3].map((b) => (
+                                          <span key={b} className={`w-[3px] h-full rounded-full bg-emerald-400 ${voice.status === "playing" ? "voice-bar" : ""}`} style={{ animationDelay: `${b * 0.12}s` }} />
+                                        ))}
+                                      </span>
+                                    )
+                                  ) : (
+                                    <Volume2 className="w-4 h-4" />
+                                  ),
+                                onClick: () => void voice.speak(msg.id, msg.content),
+                              },
+                              ...(voice.speakingId === msg.id && voice.status !== "loading"
+                                ? [{ key: "pause", label: voice.status === "paused" ? "Resume" : "Pause", icon: voice.status === "paused" ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />, onClick: voice.togglePause }]
+                                : []),
+                              {
+                                key: "parents",
+                                label: "Explain for my parents",
+                                icon: <Users className="w-4 h-4" />,
+                                onClick: () =>
+                                  void sendMessage(
+                                    `Explain your previous answer for my parents in simple English: what it means for our family, the costs, the risks and what we should do next.`
+                                  ),
+                              },
+                              {
+                                key: "simple",
+                                label: "Explain more simply",
+                                icon: <Sparkles className="w-4 h-4" />,
+                                onClick: () => void sendMessage("Explain your previous response in very simple, everyday words with a short example."),
+                              },
+                            ].map((a) => (
+                              <button
+                                key={a.key}
+                                type="button"
+                                onClick={a.onClick}
+                                title={a.label}
+                                aria-label={a.label}
+                                className="p-1.5 rounded-md text-zinc-500 hover:text-zinc-100 hover:bg-zinc-900 transition cursor-pointer"
+                              >
+                                {a.icon}
+                              </button>
+                            ))}
+                            {msg.memoriesSaved?.length ? (
+                              <span className="ml-2 text-xs text-zinc-500" title={msg.memoriesSaved.join("\n")}>
+                                Memory updated
+                              </span>
+                            ) : null}
                           </div>
                         </>
                       )}
@@ -1707,23 +1776,22 @@ export default function CareerCounsellorPage() {
                   </div>
                 ))}
 
-                {isLoading && (
-                  <div className="flex gap-3.5 items-center">
-                    <div className="w-7 h-7 rounded-full border border-zinc-800 bg-zinc-900 text-white flex items-center justify-center shrink-0">
-                      <Compass className="w-4 h-4 animate-spin" />
-                    </div>
-                    <div className="flex items-center gap-2 py-2 text-xs text-zinc-400">
-                      <span className="w-1.5 h-1.5 rounded-full bg-zinc-400 animate-bounce" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-zinc-400 animate-bounce [animation-delay:0.15s]" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-zinc-400 animate-bounce [animation-delay:0.3s]" />
-                      <span className="ml-1">Thinking...</span>
+                {isLoading && live && (
+                  <div className="flex justify-start animate-fade-up">
+                    <div className="flex-1 min-w-0 text-zinc-100">
+                      <ActivityTrace steps={live.steps} live={!live.text} />
+                      {live.text ? (
+                        <div className="prose-chat">
+                          <RichAnswer text={live.text} />
+                          <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse ml-1 align-middle" aria-hidden />
+                        </div>
+                      ) : null}
                       <button
                         type="button"
                         onClick={stopGenerating}
-                        className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-zinc-800 bg-zinc-950 hover:bg-zinc-900 text-[11px] text-zinc-300 hover:text-white transition cursor-pointer"
+                        className="mt-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs text-zinc-500 hover:text-zinc-200 hover:bg-zinc-900 transition cursor-pointer"
                       >
-                        <Square className="w-2.5 h-2.5 fill-current" />
-                        Stop
+                        <Square className="w-2.5 h-2.5 fill-current" /> Stop
                       </button>
                     </div>
                   </div>
@@ -1751,8 +1819,8 @@ export default function CareerCounsellorPage() {
           </div>
         )}
 
-        {/* Interactive Multimodal Composer */}
-        <footer className="shrink-0 px-4 pb-4 pt-1 bg-black">
+        {/* Composer */}
+        <footer className="shrink-0 px-3 sm:px-4 pb-3 pt-1">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1774,14 +1842,13 @@ export default function CareerCounsellorPage() {
               ref={fileInputRef}
               type="file"
               multiple
-              accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv,.md"
+              accept=".pdf,.png,.jpg,.jpeg,.webp,.heic,.heif,.docx,.txt,.csv,.md"
               onChange={(e) => void handleFilesSelected(e.target.files)}
               className="hidden"
             />
 
-            {/* Slash Command Picker */}
             {matchingSlashCommands.length > 0 && (
-              <div className="mb-2 rounded-2xl border border-zinc-800 bg-zinc-950 p-1.5 shadow-xl">
+              <div className="absolute bottom-full left-0 right-0 mb-2 rounded-xl border border-zinc-800 bg-zinc-900 p-1 shadow-2xl z-20">
                 {matchingSlashCommands.map((item) => (
                   <button
                     key={item.cmd}
@@ -1790,44 +1857,36 @@ export default function CareerCounsellorPage() {
                       setInput(`${item.cmd} `);
                       textareaRef.current?.focus();
                     }}
-                    className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-zinc-900 transition text-left cursor-pointer"
+                    className="w-full flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-zinc-800 transition text-left cursor-pointer"
                   >
-                    <span className="font-mono text-xs font-semibold text-emerald-400">
-                      {item.cmd}
-                    </span>
-                    <span className="text-[11px] text-zinc-400 truncate">{item.desc}</span>
+                    <span className="font-mono text-sm text-zinc-100 w-28 shrink-0">{item.cmd}</span>
+                    <span className="text-sm text-zinc-400 truncate">{item.desc}</span>
                   </button>
                 ))}
               </div>
             )}
 
             <div
-              className={`rounded-[26px] border bg-zinc-950 px-3 py-2 shadow-lg transition-all duration-150 ${
-                isDragging
-                  ? "border-white ring-1 ring-white/40"
-                  : "border-zinc-800 focus-within:border-zinc-600 focus-within:ring-1 focus-within:ring-zinc-700"
+              className={`rounded-[28px] border bg-zinc-900 shadow-[0_8px_24px_rgba(0,0,0,0.25)] transition ${
+                isDragging ? "border-emerald-500/60" : "border-white/[0.06] focus-within:border-white/[0.12]"
               }`}
             >
-              {/* Queued Prompts Bar */}
-              {queuedPrompts.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 px-1 pb-2 mb-1.5 border-b border-zinc-900">
-                  <span className="text-[11px] font-medium text-zinc-500 mr-1">
-                    Queued ({queuedPrompts.length}):
-                  </span>
+              {(queuedPrompts.length > 0 || attachments.length > 0) && (
+                <div className="flex flex-wrap items-center gap-2 px-3 pt-3">
                   {queuedPrompts.map((q) => (
-                    <span
-                      key={q.id}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-300"
-                    >
+                    <span key={q.id} className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-lg bg-zinc-800 text-xs text-zinc-300">
+                      <span className="text-zinc-500">Queued</span>
                       <span className="max-w-[180px] truncate">{q.content}</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setQueuedPrompts((prev) => prev.filter((item) => item.id !== q.id))
-                        }
-                        className="p-0.5 rounded text-zinc-500 hover:text-white cursor-pointer"
-                        aria-label="Remove queued prompt"
-                      >
+                      <button type="button" onClick={() => setQueuedPrompts((prev) => prev.filter((item) => item.id !== q.id))} className="p-0.5 rounded text-zinc-500 hover:text-zinc-100 cursor-pointer" aria-label="Remove queued prompt">
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                  {attachments.map((att) => (
+                    <span key={att.id} className="inline-flex items-center gap-2 pl-2 pr-1 py-1.5 rounded-lg border border-zinc-800 bg-zinc-950 text-xs text-zinc-200">
+                      {att.kind === "image" ? <ImageIcon className="w-3.5 h-3.5 text-zinc-400" /> : <FileText className="w-3.5 h-3.5 text-zinc-400" />}
+                      <span className="max-w-[160px] truncate">{att.name}</span>
+                      <button type="button" onClick={() => removeAttachment(att.id)} className="p-0.5 rounded text-zinc-500 hover:text-zinc-100 cursor-pointer" aria-label={`Remove ${att.name}`}>
                         <X className="w-3 h-3" />
                       </button>
                     </span>
@@ -1835,192 +1894,148 @@ export default function CareerCounsellorPage() {
                 </div>
               )}
 
-              {/* Attached File Chips */}
-              {attachments.length > 0 && (
-                <div className="flex flex-wrap gap-2 px-1 pb-2 mb-1.5 border-b border-zinc-900">
-                  {attachments.map((att) => (
-                    <div
-                      key={att.id}
-                      className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-200"
+              <div className="relative px-5 pt-3.5">
+                {slashMatch && (
+                  <div aria-hidden="true" className="pointer-events-none absolute inset-x-5 top-3.5 text-[15px] leading-6 whitespace-pre-wrap break-words overflow-hidden">
+                    <span className="text-emerald-400">{slashMatch[1]}</span>
+                    <span className="text-zinc-100">{slashMatch[2]}</span>
+                  </div>
+                )}
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  value={input}
+                  onChange={(e) => {
+                    setInput(e.target.value);
+                    adjustTextarea();
+                  }}
+                  onKeyDown={handleKeyDown}
+                  placeholder={isListening ? "Listening… speak now" : "Ask anything"}
+                  aria-label="Message"
+                  className={`w-full resize-none bg-transparent text-[15px] leading-6 placeholder:text-zinc-500 focus:outline-none max-h-52 ${
+                    slashMatch ? "text-transparent caret-zinc-100" : "text-zinc-100"
+                  }`}
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5 pt-1">
+                <div className="flex items-center gap-1">
+                  <div ref={composerMenuRef} className="relative">
+                    {composerMenuOpen && (
+                      <div className="absolute bottom-full left-0 mb-2 w-72 rounded-2xl border border-zinc-800 bg-zinc-900 shadow-[0_12px_40px_rgba(0,0,0,0.45)] p-1.5 z-20">
+                        {[
+                          { label: "Add files or photos", hint: "PDF, photo, Word", icon: <Paperclip className="w-4 h-4" />, run: () => fileInputRef.current?.click() },
+                          { label: "Take the assessment", hint: "8–10 minutes", icon: <Sparkles className="w-4 h-4" />, run: () => void sendMessage("/assess") },
+                          { label: "Build my 12-month plan", hint: "/roadmap", icon: <CalendarRange className="w-4 h-4" />, run: () => void sendMessage("/roadmap") },
+                          { label: "Create my report", hint: "for counsellor review", icon: <FileText className="w-4 h-4" />, run: () => void sendMessage("/report") },
+                          { label: "Open Scenario Lab", hint: "what if…?", icon: <FlaskConical className="w-4 h-4" />, run: () => setActiveModal("lab") },
+                        ].map((item) => (
+                          <button
+                            key={item.label}
+                            type="button"
+                            onClick={() => {
+                              setComposerMenuOpen(false);
+                              item.run();
+                            }}
+                            className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-zinc-200 hover:bg-zinc-800 transition cursor-pointer text-left"
+                          >
+                            <span className="text-zinc-400">{item.icon}</span>
+                            <span className="flex-1">{item.label}</span>
+                            <span className="text-xs text-zinc-500">{item.hint}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setComposerMenuOpen((prev) => !prev)}
+                      className="w-9 h-9 rounded-full text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800 flex items-center justify-center transition cursor-pointer"
+                      title="Add files and tools"
+                      aria-label="Add files and tools"
                     >
-                      {att.kind === "image" ? (
-                        <ImageIcon className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                      ) : (
-                        <FileText className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                      )}
-                      <span className="max-w-[160px] truncate">{att.name}</span>
-                      <span className="text-[10px] uppercase text-zinc-500">{att.kind}</span>
-                      <button
-                        type="button"
-                        onClick={() => removeAttachment(att.id)}
-                        className="p-0.5 rounded-md text-zinc-500 hover:text-white hover:bg-zinc-800 cursor-pointer"
-                        aria-label={`Remove ${att.name}`}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <div className="flex items-end gap-1.5">
-                <div ref={composerMenuRef} className="relative shrink-0">
-                  {composerMenuOpen && (
-                    <div className="absolute bottom-full left-0 mb-3 w-56 rounded-2xl border border-zinc-800 bg-zinc-950 shadow-2xl p-1.5 z-20">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setComposerMenuOpen(false);
-                          fileInputRef.current?.click();
-                        }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-200 hover:bg-zinc-900 transition cursor-pointer"
-                      >
-                        <Paperclip className="w-4 h-4 text-zinc-400" />
-                        Upload PDF, Image or File
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          sendMessage(
-                            "Start with my interactive Interest, Aptitude & Personality psychometric assessment."
-                          )
-                        }
-                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-200 hover:bg-zinc-900 transition cursor-pointer"
-                      >
-                        <Sparkles className="w-4 h-4 text-zinc-400" />
-                        Strengths Check-in
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          sendMessage("Please generate my Career Counselling Report now.")
-                        }
-                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-zinc-200 hover:bg-zinc-900 transition cursor-pointer"
-                      >
-                        <FileText className="w-4 h-4 text-zinc-400" />
-                        Generate Report
-                      </button>
-                    </div>
-                  )}
-
+                      <Plus className={`w-5 h-5 transition-transform ${composerMenuOpen ? "rotate-45" : ""}`} />
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setComposerMenuOpen((prev) => !prev)}
-                    className={`w-8 h-8 rounded-full flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer ${
-                      composerMenuOpen
-                        ? "bg-zinc-800 text-white rotate-45"
-                        : "text-zinc-400 hover:text-white hover:bg-zinc-900"
+                    onClick={toggleVoiceInput}
+                    className={`w-9 h-9 rounded-full flex items-center justify-center transition cursor-pointer ${
+                      isListening ? "bg-red-500/15 text-red-400" : "text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800"
                     }`}
-                    title="Actions & uploads"
-                    aria-label="Actions & uploads"
+                    title={isListening ? "Stop dictation" : "Dictate"}
+                    aria-label={isListening ? "Stop dictation" : "Dictate"}
                   >
-                    <Plus className="w-4 h-4" />
+                    {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
                   </button>
                 </div>
-
-                {/* Direct File Attach Button */}
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-zinc-400 hover:text-white hover:bg-zinc-900 active:scale-95 transition shrink-0 cursor-pointer"
-                  title="Attach PDF, image, or resume"
-                  aria-label="Attach PDF, image, or resume"
-                >
-                  <Paperclip className="w-4 h-4" />
-                </button>
-
-                <div className="relative flex-1 flex items-center">
-                  {!input && !isListening && (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute left-0 text-sm text-zinc-500 select-none truncate max-w-full"
+                <div className="flex items-center gap-2">
+                  {isLoading && !input.trim() ? (
+                    <button type="button" onClick={stopGenerating} className="w-9 h-9 rounded-full bg-white text-black flex items-center justify-center hover:bg-zinc-200 transition cursor-pointer" aria-label="Stop">
+                      <Square className="w-3 h-3 fill-current" />
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={!canSend}
+                      className="w-9 h-9 rounded-full bg-white text-black flex items-center justify-center hover:bg-zinc-200 transition disabled:bg-zinc-700 disabled:text-zinc-900 cursor-pointer disabled:cursor-not-allowed"
+                      aria-label="Send message"
                     >
-                      {typedPlaceholder}
-                      <span className="inline-block w-[1.5px] h-4 bg-zinc-400 ml-0.5 align-middle animate-pulse" />
-                    </span>
+                      <ArrowUp className="w-[18px] h-[18px]" strokeWidth={2.5} />
+                    </button>
                   )}
-                  {slashMatch && (
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 py-1.5 text-sm leading-5 whitespace-pre-wrap break-words overflow-hidden"
-                    >
-                      <span className="text-emerald-400 font-medium">{slashMatch[1]}</span>
-                      <span className="text-white">{slashMatch[2]}</span>
-                    </div>
-                  )}
-                  <textarea
-                    ref={textareaRef}
-                    rows={1}
-                    value={input}
-                    onChange={(e) => {
-                      setInput(e.target.value);
-                      adjustTextarea();
-                    }}
-                    onKeyDown={handleKeyDown}
-                    placeholder={isListening ? "Listening... speak now" : ""}
-                    className={`w-full resize-none bg-transparent text-sm leading-5 placeholder:text-zinc-500 focus:outline-none max-h-44 py-1.5 ${
-                      slashMatch ? "text-transparent caret-white" : "text-white"
-                    }`}
-                  />
                 </div>
-
-                {/* Voice Input (Mic) */}
-                <button
-                  type="button"
-                  onClick={toggleVoiceInput}
-                  className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition active:scale-95 cursor-pointer ${
-                    isListening
-                      ? "bg-red-600 text-white animate-pulse"
-                      : "text-zinc-400 hover:text-white hover:bg-zinc-900"
-                  }`}
-                  title={isListening ? "Stop voice input" : "Voice input"}
-                  aria-label={isListening ? "Stop voice input" : "Voice input"}
-                >
-                  {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-                </button>
-
-                {/* Send Button */}
-                <button
-                  type="submit"
-                  disabled={!canSend}
-                  className="w-8 h-8 rounded-full bg-white text-black flex items-center justify-center shrink-0 hover:bg-zinc-200 active:scale-95 transition disabled:opacity-25 cursor-pointer disabled:cursor-not-allowed"
-                  aria-label="Send message"
-                >
-                  <ArrowUp className="w-4 h-4" />
-                </button>
               </div>
             </div>
-            <p className="mt-2 text-center text-[11px] text-zinc-600">
-              Career Counsellor can make mistakes. Verify important academic &amp; career details.
-            </p>
+            {!authUser || authUser.provider === "guest" ? (
+              <p className="mt-2 text-center text-xs text-zinc-500">
+                Guest mode · your chat is kept only in this tab (cleared when you close it)
+                {guestRemaining !== null && ` · ${guestRemaining} of 5 free question${guestRemaining === 1 ? "" : "s"} left`} ·{" "}
+                <button type="button" onClick={() => setActiveModal("login")} className="underline underline-offset-2 text-zinc-300 hover:text-zinc-100 cursor-pointer">
+                  Log in to save your work
+                </button>
+              </p>
+            ) : (
+              <p className="mt-2 text-center text-xs text-zinc-500">
+                Career Counsellor can make mistakes. Check fees, dates and eligibility on official sites.
+              </p>
+            )}
           </form>
         </footer>
       </div>
 
-      {/* Profile, How It Works, Guardrails, Privacy, MCP, Progress & Human Support Modals */}
+      {/* Profile, How It Works, Guardrails, Privacy, Progress & Human Support Modals */}
       {activeModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-3 sm:p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-3 sm:p-4"
           onClick={() => setActiveModal(null)}
         >
           <div
-            className={`w-full max-h-[88dvh] overflow-y-auto bg-zinc-950 border border-zinc-800 p-4 sm:p-6 shadow-2xl animate-fade-up ${
-              activeModal === "login" ? "max-w-sm rounded-3xl" : "max-w-lg rounded-2xl"
+            role="dialog"
+            aria-modal="true"
+            className={`w-full max-h-[90dvh] overflow-y-auto surface-glass border border-zinc-800 p-4 sm:p-6 shadow-2xl animate-fade-up ${
+              activeModal === "login"
+                ? "max-w-sm rounded-3xl"
+                : ["progress", "plugins", "lab"].includes(activeModal)
+                ? "max-w-5xl rounded-3xl"
+                : activeModal === "followups"
+                ? "max-w-3xl rounded-3xl"
+                : "max-w-lg rounded-2xl"
             }`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-4 pb-3 border-b border-zinc-900">
               <div className="flex items-center gap-2.5">
                 {activeModal === "profile" && <User className="w-4 h-4 text-zinc-300" />}
-                {activeModal === "mcp" && <Cpu className="w-4 h-4 text-emerald-400" />}
                 {activeModal === "plugins" && <Plug className="w-4 h-4 text-emerald-400" />}
                 {activeModal === "progress" && <Sparkles className="w-4 h-4 text-emerald-400" />}
+                {activeModal === "lab" && <FlaskConical className="w-4 h-4 text-coral-400" />}
                 {activeModal === "humanSupport" && <Headphones className="w-4 h-4 text-zinc-300" />}
                 <h2 className="text-sm font-semibold text-white">
                   {activeModal === "profile" && "Profile & Settings"}
-                  {activeModal === "mcp" && "MCP Server & Live Tool Runner"}
-                  {activeModal === "plugins" && "Installed Plugins"}
-                  {activeModal === "progress" && "Your Counselling Journey & Outputs"}
+                  {activeModal === "plugins" && "Plugins & capabilities"}
+                  {activeModal === "progress" && "Journey"}
+                  {activeModal === "lab" && "Scenario Lab: what if…?"}
+                  {activeModal === "followups" && "Follow-ups"}
                   {activeModal === "humanSupport" && "Human Counsellor Review"}
                   {activeModal === "login" && "Log in or sign up"}
                 </h2>
@@ -2035,387 +2050,63 @@ export default function CareerCounsellorPage() {
               </button>
             </div>
 
-            {activeModal === "profile" && (
-              <div className="space-y-4 text-xs">
-                <div className="flex flex-wrap gap-1.5 pb-2 border-b border-zinc-900">
-                  {[
-                    { id: "details", label: "Profile" },
-                    { id: "howItWorks", label: "How it works" },
-                    { id: "guardrails", label: "Guardrails" },
-                    { id: "privacy", label: "Privacy Policy" },
-                  ].map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() =>
-                        setProfileTab(
-                          tab.id as "details" | "howItWorks" | "guardrails" | "privacy"
-                        )
-                      }
-                      className={`px-3 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer ${
-                        profileTab === tab.id
-                          ? "bg-white text-black"
-                          : "bg-zinc-900 text-zinc-400 hover:text-white"
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-
-                {profileTab === "details" && (
-                  <div className="space-y-3">
-                    {Object.keys(sessionState.profile).length === 0 ? (
-                      <p className="text-zinc-400 leading-relaxed">
-                        No profile details captured in this session yet. Tell the counsellor your
-                        education, interests, budget, or upload a resume/marksheet to build your
-                        profile automatically.
-                      </p>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {sessionState.profile.name && (
-                          <div className="p-3 rounded-xl bg-black border border-zinc-900">
-                            <div className="text-zinc-500 text-[11px]">Name</div>
-                            <div className="text-zinc-100 font-medium mt-0.5">
-                              {sessionState.profile.name}
-                            </div>
-                          </div>
-                        )}
-                        {sessionState.profile.learnerType && (
-                          <div className="p-3 rounded-xl bg-black border border-zinc-900">
-                            <div className="text-zinc-500 text-[11px]">Category</div>
-                            <div className="text-zinc-100 font-medium mt-0.5">
-                              {sessionState.profile.learnerType.replace(/_/g, " ")}
-                            </div>
-                          </div>
-                        )}
-                        {sessionState.profile.currentEducation && (
-                          <div className="p-3 rounded-xl bg-black border border-zinc-900">
-                            <div className="text-zinc-500 text-[11px]">Education</div>
-                            <div className="text-zinc-100 font-medium mt-0.5">
-                              {sessionState.profile.currentEducation}
-                            </div>
-                          </div>
-                        )}
-                        {sessionState.profile.streamOrRole && (
-                          <div className="p-3 rounded-xl bg-black border border-zinc-900">
-                            <div className="text-zinc-500 text-[11px]">Stream / Role</div>
-                            <div className="text-zinc-100 font-medium mt-0.5">
-                              {sessionState.profile.streamOrRole}
-                            </div>
-                          </div>
-                        )}
-                        {typeof sessionState.profile.budgetInrLakhs === "number" && (
-                          <div className="p-3 rounded-xl bg-black border border-zinc-900">
-                            <div className="text-zinc-500 text-[11px]">Budget</div>
-                            <div className="text-zinc-100 font-medium mt-0.5">
-                              ₹{sessionState.profile.budgetInrLakhs} Lakhs
-                            </div>
-                          </div>
-                        )}
-                        {sessionState.psychometricScores?.topHollandCode && (
-                          <div className="p-3 rounded-xl bg-black border border-zinc-900">
-                            <div className="text-zinc-500 text-[11px]">Holland Code</div>
-                            <div className="text-zinc-100 font-medium mt-0.5">
-                              {sessionState.psychometricScores.topHollandCode}
-                            </div>
-                          </div>
-                        )}
-                        {sessionState.profile.goals && (
-                          <div className="sm:col-span-2 p-3 rounded-xl bg-black border border-zinc-900">
-                            <div className="text-zinc-500 text-[11px]">Goals</div>
-                            <div className="text-zinc-100 font-medium mt-0.5">
-                              {sessionState.profile.goals}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {sessions.length > 0 && (
-                      <div className="pt-3 border-t border-zinc-900 flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            handleClearAllSessions();
-                            setActiveModal(null);
-                          }}
-                          className="px-3.5 py-2 rounded-xl border border-red-900/60 bg-red-950/30 text-red-400 hover:bg-red-950/60 text-xs font-medium transition cursor-pointer"
-                        >
-                          Clear all chats
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {profileTab === "howItWorks" && (
-                  <ol className="space-y-2.5 text-zinc-300 leading-relaxed">
-                    <li className="p-3 rounded-xl bg-black border border-zinc-900">
-                      <span className="font-semibold text-white">1. Share your background</span>
-                      <p className="text-zinc-400 mt-0.5">
-                        Tell us your current education, experience, budget, or upload a
-                        resume/marksheet PDF or image.
-                      </p>
-                    </li>
-                    <li className="p-3 rounded-xl bg-black border border-zinc-900">
-                      <span className="font-semibold text-white">2. Strengths check-in</span>
-                      <p className="text-zinc-400 mt-0.5">
-                        Complete the quick interactive interest, aptitude, and work-style rating
-                        card.
-                      </p>
-                    </li>
-                    <li className="p-3 rounded-xl bg-black border border-zinc-900">
-                      <span className="font-semibold text-white">3. Compare matched options</span>
-                      <p className="text-zinc-400 mt-0.5">
-                        Review shortlisted UG/PG courses or career paths with fees, eligibility, and
-                        expected ROI.
-                      </p>
-                    </li>
-                    <li className="p-3 rounded-xl bg-black border border-zinc-900">
-                      <span className="font-semibold text-white">4. 3D Roadmap &amp; PDF</span>
-                      <p className="text-zinc-400 mt-0.5">
-                        Generate an interactive 12-month roadmap image and download your
-                        counselling dossier as a PDF.
-                      </p>
-                    </li>
-                  </ol>
-                )}
-
-                {profileTab === "guardrails" && (
-                  <div className="space-y-2.5 text-zinc-300 leading-relaxed">
-                    <div className="p-3 rounded-xl bg-black border border-zinc-900">
-                      <div className="font-semibold text-white">Zero Guesswork</div>
-                      <p className="text-zinc-400 mt-1">
-                        Recommendations are grounded in your stated inputs, assessment scores, and
-                        verified course/career data—never fabricated.
-                      </p>
-                    </div>
-                    <div className="p-3 rounded-xl bg-black border border-zinc-900">
-                      <div className="font-semibold text-white">No Outcome Guarantees</div>
-                      <p className="text-zinc-400 mt-1">
-                        No promise of college admission, job placement, or exact compensation is
-                        implied. Salary and outlook figures reflect historical market ranges.
-                      </p>
-                    </div>
-                    <div className="p-3 rounded-xl bg-black border border-zinc-900">
-                      <div className="font-semibold text-white">Indicative Psychometrics</div>
-                      <p className="text-zinc-400 mt-1">
-                        Strengths and aptitude ratings are indicative guidance tools, not licensed
-                        clinical instruments.
-                      </p>
-                    </div>
-                    <div className="p-3 rounded-xl bg-black border border-zinc-900">
-                      <div className="font-semibold text-white">Human Counsellor Checkpoint</div>
-                      <p className="text-zinc-400 mt-1">
-                        We recommend reviewing major commitments with a human counsellor before
-                        final enrollment.
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {profileTab === "privacy" && (
-                  <div className="space-y-2.5 text-zinc-300 leading-relaxed">
-                    <div className="p-3 rounded-xl bg-black border border-zinc-900">
-                      <div className="font-semibold text-white">Data Collection &amp; Purpose</div>
-                      <p className="text-zinc-400 mt-1">
-                        Your messages, profile details, and uploaded documents are used solely to
-                        generate your personalised career counselling guidance.
-                      </p>
-                    </div>
-                    <div className="p-3 rounded-xl bg-black border border-zinc-900">
-                      <div className="font-semibold text-white">Storage &amp; Control</div>
-                      <p className="text-zinc-400 mt-1">
-                        Chat history is stored locally in your browser (and in your configured
-                        Supabase workspace if enabled). You can delete or clear chats anytime.
-                      </p>
-                    </div>
-                    <div className="p-3 rounded-xl bg-black border border-zinc-900">
-                      <div className="font-semibold text-white">Third-Party Processing</div>
-                      <p className="text-zinc-400 mt-1">
-                        Messages and attachments are sent securely to Google Gemini solely to
-                        generate responses during your active session.
-                      </p>
-                    </div>
-                    <div className="pt-2 border-t border-zinc-900 text-[11px] text-zinc-500 text-center">
-                      © 2026 Career Counsellor. All rights reserved.
-                    </div>
-                  </div>
-                )}
-              </div>
+            {activeModal === "progress" && (
+              <ProgressDashboard
+                sessionState={sessionState}
+                messages={messages}
+                satisfactionScore={satisfactionScore}
+                onRateSatisfaction={handleRateSatisfaction}
+                onPrompt={promptOrPrefill}
+                onOpenReview={() => setActiveModal("humanSupport")}
+              />
             )}
 
-            {activeModal === "progress" && (
-              <JourneyPanel
+            {activeModal === "lab" && <ScenarioLab sessionState={sessionState} onApply={handleApplyScenario} />}
+
+            {activeModal === "followups" && (
+              <FollowUpsPanel
                 sessionState={sessionState}
-                satisfactionScore={satisfactionScore}
-                onRateSatisfaction={setSatisfactionScore}
-                onTriggerStep={(prompt) => {
+                automations={automations}
+                onAutomations={setAutomations}
+                onContinue={(a, text) => {
                   setActiveModal(null);
-                  void sendMessage(prompt);
+                  continueAutomation(a, text);
                 }}
               />
             )}
 
             {activeModal === "humanSupport" && (
               <div className="space-y-3 text-xs text-zinc-300 leading-relaxed">
-                {reviewRequested ? (
-                  <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
-                    <div className="font-semibold text-white">Review Request Submitted</div>
-                    <p className="mt-1 text-zinc-300">
-                      Your current counselling session, psychometric profile, and shortlisted
-                      options have been marked for a human counsellor checkpoint review.
-                    </p>
-                  </div>
+                <p className="text-zinc-400">
+                  A qualified counsellor reviews every AI-generated report before it is final. They check your
+                  profile, assessment results, shortlist and 12-month plan, add their notes, and approve it or
+                  ask for changes.
+                </p>
+                {sessionState.report ? (
+                  <ReportPreviewCard
+                    report={sessionState.report}
+                    sessionId={activeSessionId}
+                    sessionState={sessionState}
+                    onReportUpdated={handleReportUpdated}
+                  />
                 ) : (
                   <>
-                    <p className="text-zinc-400">
-                      Request a certified human career counsellor to review your AI-generated
-                      shortlist, psychometric profile, and 12-month action plan before making a
-                      final enrollment or career commitment.
-                    </p>
+                    <div className="p-3 rounded-xl bg-black border border-zinc-900 text-zinc-400">
+                      You don&apos;t have a counselling report in this chat yet. Generate one first, then send it
+                      for review.
+                    </div>
                     <button
                       type="button"
-                      onClick={() => setReviewRequested(true)}
-                      className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition cursor-pointer"
+                      onClick={() => {
+                        setActiveModal(null);
+                        void sendMessage("/report");
+                      }}
+                      className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-zinc-950 font-semibold transition cursor-pointer"
                     >
-                      Confirm &amp; Request Review
+                      Generate my report
                     </button>
                   </>
                 )}
-              </div>
-            )}
-
-            {activeModal === "mcp" && (
-              <div className="space-y-3 text-xs text-zinc-300 leading-relaxed">
-                <div className="flex items-center justify-between p-3 rounded-xl bg-black border border-zinc-900">
-                  <div>
-                    <div className="font-semibold text-white">Endpoint: /api/mcp</div>
-                    <div className="text-[11px] text-zinc-400 mt-0.5">
-                      Model Context Protocol (JSON-RPC 2.0)
-                    </div>
-                  </div>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[11px] font-medium">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                    Connected
-                  </span>
-                </div>
-
-                {mcpLoading ? (
-                  <p className="text-zinc-400 py-2">Querying live MCP tools...</p>
-                ) : (
-                  <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                    {mcpTools.map((tool) => (
-                      <div
-                        key={tool.name}
-                        className="flex items-start justify-between gap-3 p-3 rounded-xl bg-black border border-zinc-900"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-mono text-[11px] font-semibold text-emerald-400">
-                            {tool.name}
-                          </div>
-                          <p className="text-zinc-400 mt-1">{tool.description}</p>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={mcpRunningTool === tool.name}
-                          onClick={() => void runMcpToolTest(tool.name)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-medium text-white shrink-0 transition cursor-pointer disabled:opacity-50"
-                        >
-                          <Play className="w-3 h-3 text-emerald-400" />
-                          {mcpRunningTool === tool.name ? "Running..." : "Run"}
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {mcpTestOutput && (
-                  <div className="p-3 rounded-xl bg-black border border-emerald-500/30">
-                    <div className="flex items-center justify-between text-[11px] mb-1.5">
-                      <span className="font-mono text-emerald-400">
-                        Result: {mcpTestOutput.tool}
-                      </span>
-                      <span className="text-zinc-500">{mcpTestOutput.latencyMs}ms</span>
-                    </div>
-                    <pre className="text-[11px] font-mono text-zinc-300 max-h-32 overflow-y-auto whitespace-pre-wrap">
-                      {mcpTestOutput.result}
-                    </pre>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {activeModal === "plugins" && (
-              <div className="space-y-2.5 text-xs text-zinc-300 leading-relaxed">
-                {[
-                  {
-                    key: "webSearch",
-                    name: "Google Search Grounding",
-                    version: "v1.2",
-                    tag: "Live Evidence",
-                    desc: "Queries live college rankings, NIRF data, cutoffs, and cited sources.",
-                  },
-                  {
-                    key: "docAnalyzer",
-                    name: "Multimodal Document Analyzer",
-                    version: "v2.0",
-                    tag: "PDF & Image",
-                    desc: "Parses uploaded resume PDFs, marksheets, and transcripts automatically.",
-                  },
-                  {
-                    key: "careerSkills",
-                    name: "Career Skills Engine",
-                    version: "v1.4",
-                    tag: "Slash Tools",
-                    desc: "Powers /skillgap, /scholarships, and /exams tool invocations.",
-                  },
-                  {
-                    key: "roadmapVisualizer",
-                    name: "Visual Roadmap Builder",
-                    version: "v1.0",
-                    tag: "PNG Export",
-                    desc: "Renders interactive Q1–Q4 roadmaps and exports PNG infographics.",
-                  },
-                ].map((plugin) => {
-                  const active = enabledPlugins[plugin.key] ?? true;
-                  return (
-                    <div
-                      key={plugin.key}
-                      className="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-black border border-zinc-900"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-white">{plugin.name}</span>
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-zinc-900 text-zinc-400">
-                            {plugin.version}
-                          </span>
-                          <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/10 text-emerald-400">
-                            {plugin.tag}
-                          </span>
-                        </div>
-                        <p className="text-zinc-400 mt-1">{plugin.desc}</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEnabledPlugins((prev) => ({ ...prev, [plugin.key]: !active }))
-                        }
-                        className={`w-11 h-6 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 ${
-                          active ? "bg-emerald-600" : "bg-zinc-800"
-                        }`}
-                        aria-label={`Toggle ${plugin.name}`}
-                      >
-                        <div
-                          className={`w-5 h-5 rounded-full bg-white transition-transform ${
-                            active ? "translate-x-5" : "translate-x-0"
-                          }`}
-                        />
-                      </button>
-                    </div>
-                  );
-                })}
               </div>
             )}
 
@@ -2486,7 +2177,7 @@ export default function CareerCounsellorPage() {
                     required
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder="Password"
+                    placeholder="Password (8+ characters for a new account)"
                     className="w-full rounded-full border border-zinc-700 bg-black px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-zinc-500"
                   />
                   <button
@@ -2497,15 +2188,74 @@ export default function CareerCounsellorPage() {
                     {authLoading ? "Signing in..." : "Continue"}
                   </button>
                 </form>
+                <p className="text-center text-[11px] text-zinc-500">
+                  New here? Enter your email and a password to create an account.
+                  <br />
+                  Counsellor?{" "}
+                  <a href="/counsellor" className="text-emerald-400 hover:text-emerald-300 underline-offset-2 hover:underline">
+                    Open the counsellor review portal
+                  </a>
+                </p>
               </div>
             )}
           </div>
         </div>
       )}
 
+      {activeModal === "settings" && (
+        <SettingsDialog
+          tab={settingsTab}
+          onTab={setSettingsTab}
+          onClose={() => setActiveModal(null)}
+          voiceName={voiceName}
+          voiceRate={voiceRate}
+          onVoice={(v) => {
+            voice.stop();
+            setVoiceName(v);
+            saveVoicePref("cc_voice", v);
+          }}
+          onVoiceRate={(r) => {
+            voice.stop();
+            setVoiceRate(r);
+            saveVoicePref("cc_voice_rate", String(r));
+          }}
+          onPreviewVoice={() =>
+            void voice.speak("voice-preview", `Hi${sessionState.profile.name ? ` ${sessionState.profile.name}` : ""}, I'm your career counsellor. I'll read every answer to you, so you can listen while you plan your next step.`)
+          }
+          previewing={voice.speakingId === "voice-preview"}
+          plugins={enabledPlugins}
+          onTogglePlugin={(k, v) => togglePlugin(k as PluginKey, v)}
+          memoryEnabled={memoryEnabled}
+          onToggleMemory={(v) => {
+            setMemoryEnabled(v);
+            try {
+              localStorage.setItem("cc_memory", v ? "on" : "off");
+            } catch {
+              // ignore
+            }
+          }}
+          profile={sessionState.profile}
+          account={authUser}
+          onSignIn={() => setActiveModal("login")}
+          onSignOut={() => {
+            setActiveModal(null);
+            void handleLogout();
+          }}
+          onExportChats={() => {
+            const blob = new Blob([JSON.stringify(sessions, null, 2)], { type: "application/json" });
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = "career-counsellor-chats.json";
+            a.click();
+          }}
+          onDeleteAllChats={handleClearAllSessions}
+          chatCount={sessions.length}
+        />
+      )}
+
       {/* Cookie Consent Banner */}
       {!cookieConsentAccepted && (
-        <div className="fixed bottom-4 right-4 z-40 max-w-sm rounded-2xl border border-zinc-800 bg-zinc-950 p-3.5 shadow-2xl flex items-center justify-between gap-3">
+        <div className="fixed bottom-28 right-4 left-4 sm:left-auto z-40 sm:max-w-sm rounded-2xl border border-zinc-800 bg-zinc-950 p-3.5 shadow-2xl flex items-center justify-between gap-3">
           <p className="text-[11px] text-zinc-400 leading-relaxed">
             We use essential session cookies to keep you signed in and save your progress.
           </p>

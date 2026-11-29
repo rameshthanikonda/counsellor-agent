@@ -1,0 +1,254 @@
+{
+  "version": "2026.11.1",
+  "note": "Typical windows from previous cycles. Always confirm on the official site.",
+  "exams": [
+    {
+      "match": "jee main",
+      "exam": "JEE Main",
+      "months": [
+        1,
+        4
+      ],
+      "official": "jeemain.nta.nic.in"
+    },
+    {
+      "match": "jee adv",
+      "exam": "JEE Advanced",
+      "months": [
+        5,
+        6
+      ],
+      "official": "jeeadv.ac.in"
+    },
+    {
+      "match": "neet-ug|neet ug|\\bneet\\b(?!-pg)",
+      "exam": "NEET-UG",
+      "months": [
+        5
+      ],
+      "official": "neet.nta.nic.in"
+    },
+    {
+      "match": "neet-pg",
+      "exam": "NEET-PG",
+      "months": [
+        6,
+        8
+      ],
+      "official": "natboard.edu.in"
+    },
+    {
+      "match": "ini-cet",
+      "exam": "INI-CET",
+      "months": [
+        5,
+        11
+      ],
+      "official": "aiimsexams.ac.in"
+    },
+    {
+      "match": "cuet-pg",
+      "exam": "CUET-PG",
+      "months": [
+        3
+      ],
+      "official": "exams.nta.ac.in/CUET-PG"
+    },
+    {
+      "match": "cuet(?!-pg)",
+      "exam": "CUET-UG",
+      "months": [
+        5,
+        6
+      ],
+      "official": "exams.nta.ac.in/CUET-UG"
+    },
+    {
+      "match": "bitsat",
+      "exam": "BITSAT",
+      "months": [
+        5,
+        6
+      ],
+      "official": "bitsadmission.com"
+    },
+    {
+      "match": "viteee",
+      "exam": "VITEEE",
+      "months": [
+        4
+      ],
+      "official": "viteee.vit.ac.in"
+    },
+    {
+      "match": "\\bnata\\b",
+      "exam": "NATA",
+      "months": [
+        4,
+        5,
+        6
+      ],
+      "official": "nata.in"
+    },
+    {
+      "match": "uceed",
+      "exam": "UCEED",
+      "months": [
+        1
+      ],
+      "official": "uceed.iitb.ac.in"
+    },
+    {
+      "match": "\\bceed\\b",
+      "exam": "CEED",
+      "months": [
+        1
+      ],
+      "official": "ceed.iitb.ac.in"
+    },
+    {
+      "match": "nid dat",
+      "exam": "NID DAT",
+      "months": [
+        12,
+        1
+      ],
+      "official": "admissions.nid.edu"
+    },
+    {
+      "match": "clat",
+      "exam": "CLAT",
+      "months": [
+        12
+      ],
+      "official": "consortiumofnlus.ac.in"
+    },
+    {
+      "match": "ailet",
+      "exam": "AILET",
+      "months": [
+        12
+      ],
+      "official": "nludelhi.ac.in"
+    },
+    {
+      "match": "ipmat",
+      "exam": "IPMAT",
+      "months": [
+        5
+      ],
+      "official": "iimidr.ac.in"
+    },
+    {
+      "match": "nchm",
+      "exam": "NCHM JEE",
+      "months": [
+        4,
+        5
+      ],
+      "official": "exams.nta.ac.in/NCHM"
+    },
+    {
+      "match": "\\bnda\\b",
+      "exam": "UPSC NDA & NA",
+      "months": [
+        4,
+        9
+      ],
+      "official": "upsc.gov.in"
+    },
+    {
+      "match": "\\biat\\b|iiser",
+      "exam": "IISER Aptitude Test",
+      "months": [
+        6
+      ],
+      "official": "iiseradmission.in"
+    },
+    {
+      "match": "\\bnest\\b",
+      "exam": "NEST",
+      "months": [
+        6
+      ],
+      "official": "nestexam.in"
+    },
+    {
+      "match": "ncet",
+      "exam": "NCET",
+      "months": [
+        4,
+        5
+      ],
+      "official": "exams.nta.ac.in/NCET"
+    },
+    {
+      "match": "\\bcat\\b",
+      "exam": "CAT",
+      "months": [
+        11
+      ],
+      "official": "iimcat.ac.in"
+    },
+    {
+      "match": "\\bxat\\b",
+      "exam": "XAT",
+      "months": [
+        1
+      ],
+      "official": "xatonline.in"
+    },
+    {
+      "match": "gate",
+      "exam": "GATE",
+      "months": [
+        2
+      ],
+      "official": "gate.iitk.ac.in"
+    },
+    {
+      "match": "\\bjam\\b",
+      "exam": "IIT JAM",
+      "months": [
+        2
+      ],
+      "official": "jam.iitm.ac.in"
+    },
+    {
+      "match": "nimcet",
+      "exam": "NIMCET",
+      "months": [
+        6
+      ],
+      "official": "nimcet.admissions.nic.in"
+    },
+    {
+      "match": "ca foundation|icai",
+      "exam": "CA Foundation (ICAI)",
+      "months": [
+        1,
+        5,
+        9
+      ],
+      "official": "icai.org"
+    },
+    {
+      "match": "upsc cse",
+      "exam": "UPSC CSE Prelims",
+      "months": [
+        5,
+        6
+      ],
+      "official": "upsc.gov.in"
+    },
+    {
+      "match": "ibps",
+      "exam": "IBPS PO Prelims",
+      "months": [
+        8,
+        10
+      ],
+      "official": "ibps.in"
+    }
+  ]
+}

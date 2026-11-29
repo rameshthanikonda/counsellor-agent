@@ -1,52 +1,107 @@
--- Run this in your Supabase SQL Editor to enable full cloud persistence for Users, Sessions, and Activity Logs.
+-- Career Counsellor Agent — Supabase schema
+-- Run once in the Supabase SQL editor (Project → SQL → New query), then set DATA_BACKEND=supabase.
+--
+-- Tables are prefixed cc_ so they never collide with other apps' tables in the same project.
+-- Row Level Security is ENABLED with NO policies: the public anon key cannot read or write
+-- anything. All access goes through the Next.js server using SUPABASE_SERVICE_ROLE_KEY, which
+-- enforces per-user scoping in code.
 
-create table if not exists public.users (
+create table if not exists public.cc_users (
   id text primary key,
   name text not null,
-  email text unique,
+  email text,
   password_hash text,
-  role text not null default 'USER',
+  role text not null default 'USER' check (role in ('USER', 'COUNSELLOR', 'ADMIN')),
   provider text not null default 'credentials',
   created_at timestamptz not null default now()
 );
+create unique index if not exists cc_users_email_provider on public.cc_users (lower(email), provider) where email is not null;
 
-create table if not exists public.counselling_sessions (
+create table if not exists public.cc_counselling_sessions (
   id text primary key,
-  user_id text references public.users(id) on delete set null,
+  user_id text not null,
   title text not null,
   pinned boolean not null default false,
   messages jsonb not null default '[]'::jsonb,
   session_state jsonb not null default '{}'::jsonb,
   updated_at timestamptz not null default now()
 );
+create index if not exists cc_sessions_user_updated on public.cc_counselling_sessions (user_id, updated_at desc);
 
-create table if not exists public.user_activity_logs (
+create table if not exists public.cc_report_reviews (
+  id text primary key,                      -- report id
+  session_id text not null,
+  user_id text,
+  learner_name text not null,
+  learner_email text,
+  status text not null check (status in ('DRAFT', 'PENDING_REVIEW', 'APPROVED', 'CHANGES_REQUESTED')),
+  report jsonb not null,
+  session_snapshot jsonb not null default '{}'::jsonb,
+  learner_note text,
+  reviewer_name text,
+  reviewer_notes text,
+  reviewed_at timestamptz,
+  submitted_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+-- Hash of the learner's private status token (added later; safe to re-run).
+alter table public.cc_report_reviews add column if not exists token_hash text;
+create index if not exists cc_reviews_status on public.cc_report_reviews (status, submitted_at desc);
+create index if not exists cc_reviews_session on public.cc_report_reviews (session_id);
+
+create table if not exists public.cc_feedback (
+  id text primary key,
+  session_id text not null,
+  user_id text,
+  score int not null check (score between 1 and 5),
+  comment text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.cc_activity_logs (
   id uuid primary key default gen_random_uuid(),
   user_id text,
   event_type text not null,
   details jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );
+create index if not exists cc_activity_created on public.cc_activity_logs (created_at desc);
 
-create index if not exists idx_counselling_sessions_user_updated
-  on public.counselling_sessions (user_id, updated_at desc);
+alter table public.cc_users enable row level security;
+alter table public.cc_counselling_sessions enable row level security;
+alter table public.cc_report_reviews enable row level security;
+alter table public.cc_feedback enable row level security;
+alter table public.cc_activity_logs enable row level security;
 
-create index if not exists idx_user_activity_logs_created
-  on public.user_activity_logs (created_at desc);
+-- Intentionally no policies: anon/authenticated roles get no access. The service role bypasses RLS.
+revoke all on public.cc_users, public.cc_counselling_sessions, public.cc_report_reviews,
+  public.cc_feedback, public.cc_activity_logs from anon, authenticated;
 
-alter table public.users enable row level security;
-alter table public.counselling_sessions enable row level security;
-alter table public.user_activity_logs enable row level security;
+-- Long-term learner memory (facts, preferences, goals, decisions the learner shared).
+create table if not exists public.cc_memories (
+  id text primary key,
+  owner_id text not null,
+  text text not null,
+  kind text not null check (kind in ('fact', 'preference', 'goal', 'decision')),
+  created_at timestamptz not null default now()
+);
+create index if not exists cc_memories_owner on public.cc_memories (owner_id, created_at desc);
+alter table public.cc_memories enable row level security;
+revoke all on public.cc_memories from anon, authenticated;
 
--- Service role bypasses RLS; allow demo policies for anon evaluation
-drop policy if exists "Allow all access to users" on public.users;
-create policy "Allow all access to users"
-  on public.users for all using (true) with check (true);
+-- Autopilot: scheduled automations the agent runs for a learner (weekly check-ins, exam coaching, deadline watch).
+create table if not exists public.cc_automations (
+  id text primary key,
+  owner_id text not null,
+  data jsonb not null,
+  next_run_at timestamptz,
+  enabled boolean not null default true,
+  updated_at timestamptz not null default now()
+);
+create index if not exists cc_automations_owner on public.cc_automations (owner_id);
+create index if not exists cc_automations_due on public.cc_automations (enabled, next_run_at);
+alter table public.cc_automations enable row level security;
+revoke all on public.cc_automations from anon, authenticated;
 
-drop policy if exists "Allow all access to counselling_sessions" on public.counselling_sessions;
-create policy "Allow all access to counselling_sessions"
-  on public.counselling_sessions for all using (true) with check (true);
-
-drop policy if exists "Allow all access to user_activity_logs" on public.user_activity_logs;
-create policy "Allow all access to user_activity_logs"
-  on public.user_activity_logs for all using (true) with check (true);
+-- Make the new tables visible to the Supabase API immediately.
+notify pgrst, 'reload schema';

@@ -4,17 +4,18 @@ import {
   logUserActivity,
   SESSION_COOKIE_NAME,
   verifySessionToken,
-} from "@/lib/auth";
-import { checkRateLimit, getClientIp, sanitizeText } from "@/lib/security";
+} from "@/lib/server/auth";
+import { checkRateLimit, getClientIp, sanitizeText } from "@/lib/server/security";
 
 let serverClient: SupabaseClient | null = null;
 let tableUnavailable = false;
 
 function getServerSupabase(): SupabaseClient | null {
   if (tableUnavailable) return null;
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key =
-    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if ((process.env.DATA_BACKEND || "").trim().toLowerCase() !== "supabase") return null;
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  // Server-only key; the public anon key must never be able to read other learners' data.
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   if (!url || !key) return null;
 
   if (!serverClient) {
@@ -60,7 +61,7 @@ export async function GET(req: NextRequest) {
   }
 
   const { data, error } = await supabase
-    .from("counselling_sessions")
+    .from("cc_counselling_sessions")
     .select("id, title, pinned, messages, session_state, updated_at")
     .eq("user_id", authUser.id)
     .order("updated_at", { ascending: false })
@@ -106,7 +107,7 @@ export async function POST(req: NextRequest) {
     }
 
     const scopedId = toScopedSessionId(authUser.id, id);
-    const { error } = await supabase.from("counselling_sessions").upsert(
+    const { error } = await supabase.from("cc_counselling_sessions").upsert(
       {
         id: scopedId,
         user_id: authUser.id,
@@ -147,12 +148,12 @@ export async function DELETE(req: NextRequest) {
   const id = req.nextUrl.searchParams.get("id");
   const { error } = id
     ? await supabase
-        .from("counselling_sessions")
+        .from("cc_counselling_sessions")
         .delete()
         .eq("user_id", authUser.id)
         .in("id", [toScopedSessionId(authUser.id, id), id])
     : await supabase
-        .from("counselling_sessions")
+        .from("cc_counselling_sessions")
         .delete()
         .eq("user_id", authUser.id);
 
