@@ -2065,6 +2065,15 @@ export default function CareerCounsellorPage() {
 
         {/* Composer */}
         <footer className="safe-bottom shrink-0 px-3 sm:px-4 pt-1">
+          {/* Phones: the cookie notice sits above the chat box (never on top of it). */}
+          {!cookieConsentAccepted && (
+            <div className="sm:hidden max-w-3xl mx-auto mb-2 rounded-2xl border border-zinc-800 bg-zinc-950 px-3 py-2.5 flex items-center justify-between gap-3" data-testid="cookie-notice-mobile">
+              <p className="text-[11px] text-zinc-400 leading-snug">We use essential cookies to keep you signed in and save your progress.</p>
+              <button type="button" onClick={acceptCookies} className="px-3 py-1.5 rounded-xl bg-white text-black text-xs font-semibold shrink-0 cursor-pointer">
+                Accept
+              </button>
+            </div>
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -2551,7 +2560,7 @@ export default function CareerCounsellorPage() {
 
       {/* Cookie Consent Banner */}
       {!cookieConsentAccepted && (
-        <div className="fixed bottom-28 right-4 left-4 sm:left-auto z-40 sm:max-w-sm rounded-2xl border border-zinc-800 bg-zinc-950 p-3.5 shadow-2xl flex items-center justify-between gap-3">
+        <div className="hidden sm:flex fixed bottom-28 right-4 z-40 max-w-sm rounded-2xl border border-zinc-800 bg-zinc-950 p-3.5 shadow-2xl items-center justify-between gap-3">
           <p className="text-[11px] text-zinc-400 leading-relaxed">
             We use essential session cookies to keep you signed in and save your progress.
           </p>
