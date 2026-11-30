@@ -56,7 +56,8 @@ import Sidebar, { SavedSession } from "@/components/Sidebar";
 import { getBestHumanFemaleVoices } from "@/lib/voice-reader";
 import { useVoiceReader } from "@/lib/use-voice-reader";
 import VoiceMode from "@/components/VoiceMode";
-import ForgotPassword from "@/components/ForgotPassword";
+// Password reset is disabled for now (see src/components/ForgotPassword.tsx):
+// import ForgotPassword from "@/components/ForgotPassword";
 import { langInfo, phrase, type VoiceCommand, type VoiceLang } from "@/lib/voice-commands";
 import { DEFAULT_VOICE, READER_SPEEDS, isReaderVoice } from "@/lib/voices";
 import ActivityTrace, { ActivityStep } from "@/components/ActivityTrace";
@@ -254,7 +255,7 @@ export default function CareerCounsellorPage() {
   const [loginPassword, setLoginPassword] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
-  const [resetMode, setResetMode] = useState(false);
+  // const [resetMode, setResetMode] = useState(false); // password reset disabled
   const [cookieConsentAccepted, setCookieConsentAccepted] = useState(true);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const [enabledPlugins, setEnabledPlugins] = useState<Record<string, boolean>>({
@@ -2314,6 +2315,7 @@ export default function CareerCounsellorPage() {
               </div>
             )}
 
+            {/* Password reset is disabled for now. To switch it back on, uncomment:
             {activeModal === "login" && resetMode && (
               <ForgotPassword
                 initialEmail={loginEmail}
@@ -2327,7 +2329,8 @@ export default function CareerCounsellorPage() {
                 }}
               />
             )}
-            {activeModal === "login" && !resetMode && (
+            and change the next line back to: activeModal === "login" && !resetMode */}
+            {activeModal === "login" && (
               <div className="space-y-4 text-xs">
                 <p className="text-zinc-400 text-center text-xs leading-relaxed">
                   You’ll get smarter responses and can save your counselling progress.
@@ -2404,11 +2407,13 @@ export default function CareerCounsellorPage() {
                   >
                     {authLoading ? "Signing in..." : "Continue"}
                   </button>
+                  {/* "Forgot password?" link — disabled together with password reset:
                   <div className="text-center">
                     <button type="button" onClick={() => { setAuthError(null); setResetMode(true); }} className="text-[11px] text-zinc-400 hover:text-zinc-100 underline-offset-2 hover:underline cursor-pointer">
                       Forgot password?
                     </button>
                   </div>
+                  */}
                 </form>
                 <p className="text-center text-[11px] text-zinc-500">
                   New here? Enter your email and a password to create an account.
