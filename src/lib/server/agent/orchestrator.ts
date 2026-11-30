@@ -49,6 +49,8 @@ export const ChatRequestSchema = z.object({
     .object({ instrumentId: z.string().max(40), answers: z.record(z.string().max(20), z.number()), startedAt: z.string().max(40).optional(), completedAt: z.string().max(40).optional() })
     .optional(),
   stream: z.preprocess((v) => (typeof v === "boolean" ? v : undefined), z.boolean().optional()),
+  /** The question was spoken in voice mode: answer briefly, in plain spoken language. */
+  voice: z.preprocess((v) => (typeof v === "boolean" ? v : undefined), z.boolean().optional()),
   tzOffset: z.preprocess((v) => (typeof v === "number" && Number.isFinite(v) ? Math.max(-840, Math.min(840, Math.round(v))) : undefined), z.number().int().min(-840).max(840).optional()),
 });
 export type ChatRequest = z.infer<typeof ChatRequestSchema>;
@@ -202,10 +204,11 @@ async function runAgentTurnInner(input: TurnInput, emit: (e: AgentEvent) => void
   const intent = classifyIntent(latest.content, Boolean(body.assessmentSubmission));
   // Everyday questions should feel instant: they get a 20-second budget and the fastest model first.
   // Big jobs (documents, plans, comparisons, reports, research, assessments) keep the full budget.
+  const voice = body.voice === true;
   const quick =
     intent === "advice" &&
     !latest.attachments.length &&
-    latest.content.length < 220 &&
+    (voice || latest.content.length < 220) &&
     !/research|latest|news|official|website|search|browse|cut-?off|schedule|remind|every (day|week|month|sun|mon|tue|wed|thu|fri|sat)/i.test(latest.content);
   if (quick) deadline = started + QUICK_BUDGET_MS;
 
@@ -378,6 +381,7 @@ async function runAgentTurnInner(input: TurnInput, emit: (e: AgentEvent) => void
     catalogReviewed: catalog.reviewedAt,
     memories,
     memoryEnabled,
+    voice,
   };
   const config: GenerateContentConfig = { systemInstruction: buildSystemPrompt(state, promptOpts), tools: [{ functionDeclarations: toolDeclarations({ ...plugins, memory: memoryEnabled }) }], temperature: 0.4 };
   // Explicit commands are deterministic: the first step must call the matching tool.

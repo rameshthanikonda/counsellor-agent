@@ -19,25 +19,44 @@ const DEFAULT_FALLBACKS = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", 
 /* API key: swappable without code changes or restarts                  */
 /* ------------------------------------------------------------------ */
 
-let envFile = { mtime: -1, key: "" };
+const KEY_NAMES = ["GEMINI_API_KEY", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3"] as const;
+let envFile: { mtime: number; keys: Record<string, string> } = { mtime: -1, keys: {} };
+
 /**
- * The current Gemini key. `.env.local` is re-read whenever it changes on disk, so replacing
- * GEMINI_API_KEY there takes effect on the next request (no rebuild or restart). Hosted
- * deployments without the file use the environment variable.
+ * All server Gemini keys, primary first: GEMINI_API_KEY, then the backups GEMINI_API_KEY_2 and
+ * GEMINI_API_KEY_3. `.env.local` is re-read whenever it changes on disk, so adding or replacing a key
+ * takes effect on the next request (no rebuild or restart). Hosted deployments use environment variables.
+ * When every model on one key is rate-limited or failing, the same request continues on the next key.
  */
-export function geminiApiKey(): string {
+export function geminiApiKeys(): string[] {
+  let fileKeys: Record<string, string> = {};
   try {
     const p = path.join(process.cwd(), ".env.local");
     const st = fs.statSync(p);
     if (st.mtimeMs !== envFile.mtime) {
-      const m = fs.readFileSync(p, "utf8").match(/^\s*GEMINI_API_KEY\s*=\s*["']?([^"'\r\n#\s]+)/m);
-      envFile = { mtime: st.mtimeMs, key: (m?.[1] || "").trim() };
+      const text = fs.readFileSync(p, "utf8");
+      const keys: Record<string, string> = {};
+      for (const name of KEY_NAMES) {
+        const m = text.match(new RegExp(`^\\s*${name}\\s*=\\s*["']?([^"'\\r\\n#\\s]+)`, "m"));
+        if (m?.[1]) keys[name] = m[1].trim();
+      }
+      envFile = { mtime: st.mtimeMs, keys };
     }
-    if (envFile.key) return envFile.key;
+    fileKeys = envFile.keys;
   } catch {
-    // no .env.local (hosted): fall through
+    // no .env.local (hosted): environment variables only
   }
-  return process.env.GEMINI_API_KEY?.trim() || "";
+  const out: string[] = [];
+  for (const name of KEY_NAMES) {
+    const k = fileKeys[name] || process.env[name]?.trim() || "";
+    if (k && !out.includes(k)) out.push(k);
+  }
+  return out;
+}
+
+/** The primary Gemini key. */
+export function geminiApiKey(): string {
+  return geminiApiKeys()[0] || "";
 }
 
 const keyIdOf = (key: string) => (key ? createHash("sha256").update(key).digest("hex").slice(0, 12) : "none");
@@ -48,6 +67,14 @@ export function geminiClient(apiKey: string): GoogleGenAI {
   const ai = new GoogleGenAI({ apiKey });
   clients.set(ai, { key: apiKey, id: keyIdOf(apiKey) });
   return ai;
+}
+
+/** The next server key after the one `ai` uses (null for a learner's personal key or the last key). */
+function backupClient(ai: GoogleGenAI): GoogleGenAI | null {
+  const key = clients.get(ai)?.key;
+  const keys = geminiApiKeys();
+  const i = key ? keys.indexOf(key) : -1;
+  return i >= 0 && i + 1 < keys.length ? geminiClient(keys[i + 1]) : null;
 }
 
 // Cooldowns are per key: a new key starts with a clean slate.
@@ -300,8 +327,11 @@ async function generateOnce(
 export const mediaCooldown = new Map<string, { until: number; reason: string }>();
 
 
-export const mediaAvailable = (models: string[]) => models.some((m) => (mediaCooldown.get(m)?.until || 0) <= Date.now());
-export const mediaFailure = (models: string[]) => models.map((m) => mediaCooldown.get(m)?.reason).find(Boolean);
+const mk = (key: string, model: string) => `${keyIdOf(key)}|${model}`;
+export const mediaAvailable = (models: string[]) =>
+  geminiApiKeys().some((k) => models.some((m) => (mediaCooldown.get(mk(k, m))?.until || 0) <= Date.now()));
+export const mediaFailure = (models: string[]) =>
+  geminiApiKeys().flatMap((k) => models.map((m) => mediaCooldown.get(mk(k, m))?.reason)).find(Boolean);
 
 /**
  * Call generateContent over REST with a raw body (used for AUDIO output, where the
@@ -312,11 +342,13 @@ export async function restMediaGenerate(
   body: Record<string, unknown>,
   opts: { timeoutMs?: number; deadline?: number } = {}
 ): Promise<{ data: string; mimeType: string; model: string }> {
-  const apiKey = geminiApiKey();
-  if (!apiKey) throw new LlmError("ALL_MODELS_UNAVAILABLE", "No Gemini API key configured.");
+  const keys = geminiApiKeys();
+  if (!keys.length) throw new LlmError("ALL_MODELS_UNAVAILABLE", "No Gemini API key configured.");
   const details: string[] = [];
+  for (const apiKey of keys)
   for (const model of models) {
-    if ((mediaCooldown.get(model)?.until || 0) > Date.now()) continue;
+    const cool = mk(apiKey, model);
+    if ((mediaCooldown.get(cool)?.until || 0) > Date.now()) continue;
     const remaining = opts.deadline ? opts.deadline - Date.now() : Infinity;
     if (remaining < 3000) break;
     const controller = new AbortController();
@@ -332,7 +364,7 @@ export async function restMediaGenerate(
         const text = await res.text();
         const retry = parseRetrySeconds(text);
         const reason = res.status === 429 ? (/limit: 0\b/.test(text) ? "needs a billing-enabled API key" : "quota exhausted") : `HTTP ${res.status}`;
-        mediaCooldown.set(model, { until: Date.now() + Math.min(retry ?? (res.status === 429 ? 3600 : 300), 6 * 3600) * 1000, reason });
+        mediaCooldown.set(cool, { until: Date.now() + Math.min(retry ?? (res.status === 429 ? 3600 : 300), 6 * 3600) * 1000, reason });
         details.push(`${model}: ${reason}`);
         continue;
       }
@@ -342,10 +374,10 @@ export async function restMediaGenerate(
         details.push(`${model}: no media returned`);
         continue;
       }
-      mediaCooldown.delete(model);
+      mediaCooldown.delete(cool);
       return { data: part.inlineData.data as string, mimeType: String(part.inlineData.mimeType || ""), model };
     } catch (err) {
-      mediaCooldown.set(model, { until: Date.now() + 60_000, reason: "timed out" });
+      mediaCooldown.set(cool, { until: Date.now() + 60_000, reason: "timed out" });
       details.push(`${model}: ${err instanceof Error ? err.message : "error"}`);
     } finally {
       clearTimeout(timer);
@@ -476,6 +508,12 @@ export async function generateWithFallback(
   try {
     return await generateOnce(ai, contents, config, opts);
   } catch (err) {
+    // Backup key first (immediately, no waiting), then a short wait for the soonest model.
+    const next = err instanceof LlmError && err.code !== "BAD_REQUEST" ? backupClient(ai) : null;
+    if (next) {
+      console.warn("[llm] switching to backup Gemini key");
+      return generateWithFallback(next, contents, config, { ...opts, models: undefined });
+    }
     if (err instanceof LlmError && err.code === "ALL_MODELS_UNAVAILABLE" && (await waitForModel(ai, opts.models ?? (await chatModels(ai)), opts))) {
       return generateOnce(ai, contents, config, opts);
     }
@@ -492,6 +530,12 @@ export async function streamWithFallback(
   try {
     return await streamOnce(ai, contents, config, opts);
   } catch (err) {
+    // Backup key first (immediately, no waiting), then a short wait for the soonest model.
+    const next = err instanceof LlmError && err.code !== "BAD_REQUEST" ? backupClient(ai) : null;
+    if (next) {
+      console.warn("[llm] switching to backup Gemini key");
+      return streamWithFallback(next, contents, config, { ...opts, models: undefined, preferredModel: undefined });
+    }
     if (err instanceof LlmError && err.code === "ALL_MODELS_UNAVAILABLE" && (await waitForModel(ai, opts.models ?? (await chatModels(ai)), opts))) {
       return streamOnce(ai, contents, config, opts);
     }

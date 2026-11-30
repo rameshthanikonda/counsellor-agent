@@ -219,61 +219,88 @@ body {
 .prose-chat th { background-color: var(--color-zinc-900); font-weight: 600; color: var(--color-zinc-100); white-space: nowrap; }
 .prose-chat td { color: var(--color-zinc-200); }
 
-/* ---------- Voice mode orb (VoiceMode.tsx) ---------- */
+/* ---------- Voice mode orb (VoiceMode.tsx): soft sky orb with drifting clouds ---------- */
+.vm-backdrop {
+  background:
+    radial-gradient(60% 45% at 50% 38%, rgba(56, 152, 255, 0.14), transparent 70%),
+    color-mix(in srgb, var(--color-zinc-950) 96%, transparent);
+  backdrop-filter: blur(24px);
+}
 .vm-orb { --vm-level: 0; }
 .vm-core,
 .vm-sheen,
-.vm-ripple {
+.vm-ripple,
+.vm-glow {
   position: absolute;
   inset: 12%;
   border-radius: 9999px;
 }
-.vm-core {
-  background:
-    radial-gradient(circle at 32% 28%, var(--color-emerald-100) 0%, transparent 38%),
-    radial-gradient(circle at 70% 75%, var(--color-emerald-800) 0%, transparent 55%),
-    radial-gradient(circle at 50% 50%, var(--color-emerald-500) 0%, var(--color-emerald-600) 55%, var(--color-emerald-700) 100%);
-  box-shadow:
-    0 0 calc(30px + var(--vm-level) * 70px) color-mix(in srgb, var(--color-emerald-500) 35%, transparent),
-    inset 0 -14px 40px color-mix(in srgb, var(--color-black) 28%, transparent);
-  transform: scale(calc(0.92 + var(--vm-level) * 0.22));
-  transition: transform 90ms linear;
-  animation: vmBreathe 4.5s ease-in-out infinite;
+.vm-glow {
+  inset: 4%;
+  background: radial-gradient(circle, rgba(96, 178, 255, 0.55) 0%, rgba(96, 178, 255, 0) 68%);
+  filter: blur(18px);
+  opacity: calc(0.45 + var(--vm-level) * 0.55);
+  transform: scale(calc(1 + var(--vm-level) * 0.25));
 }
+.vm-core {
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 30% 25%, #ffffff 0%, rgba(255, 255, 255, 0) 42%),
+    radial-gradient(circle at 70% 80%, #1d6fe8 0%, rgba(29, 111, 232, 0) 60%),
+    linear-gradient(160deg, #dff1ff 0%, #8fcaff 38%, #3d97f5 72%, #1f6fdc 100%);
+  box-shadow:
+    0 0 calc(24px + var(--vm-level) * 60px) rgba(70, 160, 255, 0.45),
+    inset 0 -18px 36px rgba(10, 60, 160, 0.35),
+    inset 0 10px 24px rgba(255, 255, 255, 0.55);
+  transform: scale(calc(0.93 + var(--vm-level) * 0.2));
+  transition: transform 90ms linear;
+}
+.vm-cloud {
+  position: absolute;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0) 65%);
+  filter: blur(6px);
+  mix-blend-mode: screen;
+}
+.vm-cloud-1 { width: 70%; height: 55%; left: -10%; top: 30%; animation: vmDrift1 9s ease-in-out infinite; }
+.vm-cloud-2 { width: 60%; height: 45%; right: -15%; top: 5%; opacity: 0.8; animation: vmDrift2 11s ease-in-out infinite; }
+.vm-cloud-3 { width: 55%; height: 40%; left: 25%; bottom: -12%; opacity: 0.7; animation: vmDrift3 13s ease-in-out infinite; }
 .vm-sheen {
-  background: conic-gradient(from 0deg, transparent 0deg, color-mix(in srgb, var(--color-white) 18%, transparent) 60deg, transparent 140deg, transparent 360deg);
+  background: conic-gradient(from 0deg, transparent 0deg, rgba(255, 255, 255, 0.35) 50deg, transparent 120deg, transparent 360deg);
   mix-blend-mode: overlay;
-  transform: scale(calc(0.92 + var(--vm-level) * 0.22));
-  animation: vmSpin 7s linear infinite;
-  opacity: 0.8;
+  transform: scale(calc(0.93 + var(--vm-level) * 0.2));
+  animation: vmSpin 8s linear infinite;
+  opacity: 0.7;
 }
 .vm-ripple {
-  border: 1.5px solid color-mix(in srgb, var(--color-emerald-500) 45%, transparent);
+  border: 1.5px solid rgba(110, 185, 255, 0.55);
   opacity: 0;
 }
 [data-phase="listening"] .vm-ripple,
-[data-phase="speaking"] .vm-ripple {
-  animation: vmRipple 2.4s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
-}
+[data-phase="speaking"] .vm-ripple { animation: vmRipple 2.4s cubic-bezier(0.2, 0.6, 0.3, 1) infinite; }
 [data-phase="listening"] .vm-ripple-2,
-[data-phase="speaking"] .vm-ripple-2 {
-  animation-delay: 1.2s;
-}
-[data-phase="thinking"] .vm-sheen { animation-duration: 1.6s; opacity: 1; }
+[data-phase="speaking"] .vm-ripple-2 { animation-delay: 1.2s; }
+[data-phase="speaking"] .vm-cloud { animation-duration: 4s; }
+[data-phase="thinking"] .vm-sheen { animation-duration: 1.4s; opacity: 1; }
 [data-phase="thinking"] .vm-core { animation: vmBreathe 1.6s ease-in-out infinite; }
 [data-phase="paused"] .vm-core,
 [data-phase="error"] .vm-core,
-[data-phase="unsupported"] .vm-core { filter: grayscale(1) brightness(0.6); animation: none; }
+[data-phase="unsupported"] .vm-core { filter: grayscale(0.85) brightness(0.7); }
+[data-phase="paused"] .vm-cloud,
+[data-phase="error"] .vm-cloud,
 [data-phase="paused"] .vm-sheen,
 [data-phase="error"] .vm-sheen,
-[data-phase="unsupported"] .vm-sheen { animation: none; opacity: 0.3; }
-.vm-orb-wrap:focus-visible { box-shadow: 0 0 0 3px var(--color-zinc-500); }
+[data-phase="unsupported"] .vm-sheen { animation-play-state: paused; }
+[data-phase="paused"] .vm-glow,
+[data-phase="error"] .vm-glow,
+[data-phase="unsupported"] .vm-glow { opacity: 0.15; }
+.vm-orb-wrap:focus-visible { box-shadow: 0 0 0 3px rgba(96, 178, 255, 0.6); }
 
 .vm-dot {
   width: 8px;
   height: 8px;
   border-radius: 9999px;
-  background: var(--color-red-500, #ef4444);
+  background: #3d97f5;
   animation: pulseRing 1.4s ease-out infinite;
 }
 .vm-dots { display: inline-flex; gap: 3px; }
@@ -289,11 +316,12 @@ body {
 
 @keyframes vmBreathe {
   0%, 100% { filter: brightness(1); }
-  50% { filter: brightness(1.12); }
+  50% { filter: brightness(1.15); }
 }
-@keyframes vmSpin {
-  to { rotate: 360deg; }
-}
+@keyframes vmSpin { to { rotate: 360deg; } }
+@keyframes vmDrift1 { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(35%, -15%) scale(1.15); } }
+@keyframes vmDrift2 { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(-40%, 30%) scale(0.9); } }
+@keyframes vmDrift3 { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(-20%, -35%) scale(1.2); } }
 @keyframes vmRipple {
   0% { opacity: 0.55; scale: 1; }
   100% { opacity: 0; scale: calc(1.35 + var(--vm-level) * 0.4); }
@@ -303,5 +331,5 @@ body {
   40% { opacity: 1; transform: translateY(-3px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .vm-core, .vm-sheen, .vm-ripple, .vm-dot, .vm-dots i { animation: none !important; }
+  .vm-core, .vm-sheen, .vm-ripple, .vm-dot, .vm-dots i, .vm-cloud { animation: none !important; }
 }

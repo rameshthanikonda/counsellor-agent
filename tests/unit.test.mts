@@ -137,3 +137,60 @@ test("voice: spoken reply drops markdown, tables and code and stays short", () =
   assert.ok(r.truncated && r.text.length <= 520);
   assert.ok(speechPieces("A".repeat(400) + ". Short one.").every((p) => p.length <= 180));
 });
+
+import { parseAssessmentReply, isBargeIn, phrase } from "../src/lib/voice-commands";
+
+test("voice: Hindi and Telugu commands", () => {
+  const cases: Array<[string, unknown]> = [
+    ["नई चैट", { type: "newChat" }],
+    ["जर्नी खोलो", { type: "open", panel: "journey" }],
+    ["असेसमेंट शुरू करो", { type: "assessment" }],
+    ["लाइट मोड", { type: "theme", mode: "light" }],
+    ["रुको", { type: "stop" }],
+    ["कొత్త చాట్".replace("क", "క"), { type: "newChat" }],
+    ["జర్నీ తెరువు", { type: "open", panel: "journey" }],
+    ["అసెస్‌మెంట్ మొదలుపెట్టు", { type: "assessment" }],
+    ["ఆపు", { type: "stop" }],
+    ["బై", { type: "exit" }],
+    ["switch to Hindi", { type: "language", lang: "hi" }],
+    ["speak in telugu", { type: "language", lang: "te" }],
+    ["తెలుగు", { type: "language", lang: "te" }],
+  ];
+  for (const [said, want] of cases) assert.deepEqual(parseVoiceCommand(said), want, said);
+});
+
+test("voice: web requests become search / open-and-read", () => {
+  assert.deepEqual(parseVoiceCommand("Search for NEET 2027 cut-off"), { type: "web", query: "neet 2027 cut off", open: false });
+  assert.deepEqual(parseVoiceCommand("open the JEE Main website and read it"), { type: "web", query: "jee main", open: true });
+  assert.deepEqual(parseVoiceCommand("NIRF website kholo"), { type: "web", query: "nirf", open: true });
+  assert.equal(parseVoiceCommand("open journey")?.type, "open");
+});
+
+test("voice: spoken assessment answers", () => {
+  const likert = { likert: true, options: ["Strongly disagree", "Disagree", "Neutral", "Agree", "Strongly agree"] };
+  const mc = { likert: false, options: ["12", "14", "16", "18"] };
+  assert.deepEqual(parseAssessmentReply("four", likert), { kind: "answer", value: 4 });
+  assert.deepEqual(parseAssessmentReply("My answer is 2", likert), { kind: "answer", value: 2 });
+  assert.deepEqual(parseAssessmentReply("strongly agree", likert), { kind: "answer", value: 5 });
+  assert.deepEqual(parseAssessmentReply("I'd say agree", likert), { kind: "answer", value: 4 });
+  assert.deepEqual(parseAssessmentReply("तीन", likert), { kind: "answer", value: 3 });
+  assert.deepEqual(parseAssessmentReply("రెండు", likert), { kind: "answer", value: 2 });
+  assert.deepEqual(parseAssessmentReply("option B", mc), { kind: "answer", value: 1 });
+  assert.deepEqual(parseAssessmentReply("D", mc), { kind: "answer", value: 3 });
+  assert.deepEqual(parseAssessmentReply("16", mc), { kind: "answer", value: 2 });
+  assert.deepEqual(parseAssessmentReply("go back", likert), { kind: "back" });
+  assert.deepEqual(parseAssessmentReply("submit", likert), { kind: "submit" });
+  assert.deepEqual(parseAssessmentReply("pause the assessment", likert), { kind: "pause" });
+  assert.equal(parseAssessmentReply("what is the weather like", likert), null);
+});
+
+test("voice: barge-in vs our own echo", () => {
+  const speaking = "A data analyst collects and cleans data, then turns it into charts and reports for business decisions.";
+  assert.equal(isBargeIn("collects and cleans data", speaking), false); // echo of our voice
+  assert.equal(isBargeIn("wait what about salary", speaking), true);
+  assert.equal(isBargeIn("how much does it pay in Bangalore", speaking), true);
+  assert.equal(isBargeIn("stop", speaking), true);
+  assert.equal(isBargeIn("रुको", speaking), true);
+  assert.equal(phrase("greeting", "en", { name: " Ravi" }).startsWith("Hey Ravi!"), true);
+  assert.equal(phrase("greeting", "te").includes("{name}"), false);
+});

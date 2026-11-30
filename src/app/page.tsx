@@ -56,7 +56,7 @@ import Sidebar, { SavedSession } from "@/components/Sidebar";
 import { getBestHumanFemaleVoices } from "@/lib/voice-reader";
 import { useVoiceReader } from "@/lib/use-voice-reader";
 import VoiceMode from "@/components/VoiceMode";
-import type { VoiceCommand } from "@/lib/voice-commands";
+import { langInfo, phrase, type VoiceCommand, type VoiceLang } from "@/lib/voice-commands";
 import { DEFAULT_VOICE, READER_SPEEDS, isReaderVoice } from "@/lib/voices";
 import ActivityTrace, { ActivityStep } from "@/components/ActivityTrace";
 import SettingsDialog, { SettingsTab } from "@/components/settings/SettingsDialog";
@@ -746,7 +746,7 @@ export default function CareerCounsellorPage() {
   const executeSend = async (
     content: string,
     pendingAttachments: ChatAttachment[],
-    extra?: { assessmentSubmission?: AssessmentSubmission }
+    extra?: { assessmentSubmission?: AssessmentSubmission; voice?: boolean; language?: string }
   ) => {
     const userMeta = createMessageMeta("u");
     const userMsg: ChatMessage = {
@@ -817,7 +817,8 @@ export default function CareerCounsellorPage() {
               sessionState: currentState,
               apiKey: apiKey || undefined,
               enabledPlugins,
-              language,
+              language: extra?.language || language,
+              voice: extra?.voice || undefined,
               memoryEnabled,
               assessmentSubmission: extra?.assessmentSubmission,
               stream: true,
@@ -1410,18 +1411,31 @@ export default function CareerCounsellorPage() {
     else setErrorBanner((prev) => (prev?.startsWith("Voice mode") ? null : prev));
   }, [isSignedInUser]);
 
-  /** A spoken question: one normal chat turn; resolves with the answer text for the voice to read. */
-  const askByVoice = async (text: string): Promise<string | null> => {
-    if (isLoadingRef.current) return "I'm still finishing the previous answer. Ask me again in a moment.";
+  /** A spoken question: one chat turn (short spoken-style answer, in the voice language). */
+  const askByVoice = async (text: string, lang: VoiceLang): Promise<{ text: string | null; links?: ChatMessage["openLinks"] }> => {
+    if (isLoadingRef.current) return { text: phrase("busy", lang) };
     const before = messagesRef.current.length;
-    await executeSend(text, []);
+    await executeSend(text, [], { voice: true, language: langInfo(lang).chatLanguage });
     const added = messagesRef.current.slice(before);
     const answer = [...added].reverse().find((m) => m.role === "assistant");
-    return answer?.content?.trim() || null;
+    return { text: answer?.content?.trim() || null, links: answer?.openLinks };
   };
 
-  /** A spoken website command; returns the short confirmation the voice says. */
-  const runVoiceCommand = (cmd: VoiceCommand): string => {
+  /** Waits for the counsellor's reply after message number `before` (e.g. once the assessment is submitted). */
+  const waitForVoiceReply = async (before: number): Promise<string | null> => {
+    const until = Date.now() + 150_000;
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 400));
+      const added = messagesRef.current.slice(before);
+      const answer = [...added].reverse().find((m) => m.role === "assistant");
+      if (answer && !isLoadingRef.current) return answer.content?.trim() || null;
+    }
+    return null;
+  };
+
+  /** A spoken website command; returns the short confirmation the voice says (in the voice language). */
+  const runVoiceCommand = (cmd: VoiceCommand, lang: VoiceLang): string => {
+    const P = (k: Parameters<typeof phrase>[0], vars?: Record<string, string>) => phrase(k, lang, vars);
     const openPanel = (fn: () => void, said: string) => {
       setMobileSidebarOpen(false);
       fn();
@@ -1431,83 +1445,78 @@ export default function CareerCounsellorPage() {
       case "newChat":
         setActiveModal(null);
         handleNewChat();
-        return "Started a new chat.";
+        return P("newChat");
       case "open":
         switch (cmd.panel) {
           case "journey":
-            return openPanel(() => setActiveModal("progress"), "Here's your journey.");
+            return openPanel(() => setActiveModal("progress"), P("journey"));
           case "followups":
-            return openPanel(() => setActiveModal("followups"), "Opened your follow-ups.");
+            return openPanel(() => setActiveModal("followups"), P("followups"));
           case "lab":
-            return openPanel(() => setActiveModal("lab"), "Opened the Scenario Lab.");
+            return openPanel(() => setActiveModal("lab"), P("lab"));
           case "humanSupport":
-            return openPanel(() => setActiveModal("humanSupport"), "Opened human counsellor review.");
+            return openPanel(() => setActiveModal("humanSupport"), P("human"));
           case "settings":
             return openPanel(() => {
               setSettingsTab("general");
               setActiveModal("settings");
-            }, "Opened settings.");
+            }, P("settings"));
           case "profile":
             return openPanel(() => {
               setSettingsTab("personalization");
               setActiveModal("settings");
-            }, "Opened your profile.");
+            }, P("profile"));
           case "plugins":
             return openPanel(() => {
               setSettingsTab("connectors");
               setActiveModal("settings");
-            }, "Opened connectors.");
+            }, P("plugins"));
         }
-        return "Done.";
-      case "assessment":
-        setActiveModal(null);
-        if (isLoadingRef.current) return "I'm finishing an answer. Say start the assessment again in a moment.";
-        void sendMessage("/assess");
-        return "Starting the assessment. Answer the questions on your screen.";
+        return P("ok");
       case "roadmap":
         setActiveModal(null);
-        if (isLoadingRef.current) return "I'm finishing an answer. Ask for your plan again in a moment.";
-        void sendMessage("/roadmap");
-        return "Building your 12-month plan. It will appear in the chat.";
+        if (isLoadingRef.current) return P("busy");
+        void executeSend("/roadmap", [], { language: langInfo(lang).chatLanguage });
+        return P("roadmap");
       case "report":
         setActiveModal(null);
-        if (isLoadingRef.current) return "I'm finishing an answer. Ask for your report again in a moment.";
-        void sendMessage("/report");
-        return "Creating your report. It will appear in the chat.";
+        if (isLoadingRef.current) return P("busy");
+        void executeSend("/report", [], { language: langInfo(lang).chatLanguage });
+        return P("report");
       case "theme":
         theme.setTheme(cmd.mode);
-        return cmd.mode === "light" ? "Switched to light mode." : "Switched to dark mode.";
+        return P(cmd.mode === "light" ? "light" : "dark");
       case "sidebar": {
         const mobile = typeof window !== "undefined" && window.innerWidth < 768;
         if (mobile) setMobileSidebarOpen(cmd.open);
         else setDesktopSidebarOpen(cmd.open);
-        return cmd.open ? "Opened the sidebar." : "Closed the sidebar.";
+        return P(cmd.open ? "sidebarOpen" : "sidebarClose");
       }
       case "scroll": {
         const el = document.querySelector<HTMLElement>("[data-chat-scroll]");
-        if (!el) return "There's nothing to scroll.";
+        if (!el) return P("nothingToScroll");
         if (cmd.to === "top") el.scrollTo({ top: 0, behavior: "smooth" });
         else if (cmd.to === "bottom") el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
         else el.scrollBy({ top: (cmd.to === "up" ? -1 : 1) * el.clientHeight * 0.7, behavior: "smooth" });
-        return cmd.to === "top" || cmd.to === "up" ? "Scrolled up." : "Scrolled down.";
+        return P(cmd.to === "top" || cmd.to === "up" ? "scrollUp" : "scrollDown");
       }
       case "previousChat": {
         const prev = [...sessions]
           .filter((x) => x.id !== activeSessionIdRef.current && x.messages.length > 0)
           .sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""))[0];
-        if (!prev) return "You don't have an earlier chat yet.";
+        if (!prev) return P("noPrevious");
         setActiveModal(null);
         handleSelectSession(prev.id);
-        return `Opened your previous chat: ${prev.title}.`;
+        return P("previousChat", { title: prev.title });
       }
       case "close":
-        if (!activeModal && !mobileSidebarOpen && !composerMenuOpen) return "Nothing is open.";
+        if (!activeModal && !mobileSidebarOpen && !composerMenuOpen) return P("nothingOpen");
         setActiveModal(null);
         setMobileSidebarOpen(false);
         setComposerMenuOpen(false);
-        return "Closed.";
+        return P("closed");
       default:
-        return "Okay.";
+        return P("ok");
     }
   };
   const latestPlanMessageId = [...messages].reverse().find((m) => m.actionPlanData)?.id;
@@ -2471,7 +2480,12 @@ export default function CareerCounsellorPage() {
           onClose={() => setVoiceOpen(false)}
           onAsk={askByVoice}
           onCommand={runVoiceCommand}
-          rate={voiceRate}
+          onStartAssessment={() => {
+            setActiveModal(null);
+            void sendMessage("/assess");
+          }}
+          messageCount={() => messagesRef.current.length}
+          waitForReply={waitForVoiceReply}
           firstName={(authUser?.name || "").split(" ")[0] || undefined}
         />
       )}

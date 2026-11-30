@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { privateStore } from "@/lib/private-storage";
 import { ArrowLeft, Check, ClipboardCheck, Loader2 } from "lucide-react";
 import { AssessmentSubmission, PublicInstrument } from "@/lib/types";
+import { registerAssessment, type AssessmentSnapshot } from "@/lib/assessment-bridge";
 
 interface Props {
   draftKey: string;
@@ -131,6 +132,52 @@ export default function PsychometricCard({ draftKey, onSubmit, disabled, complet
     }
     onSubmit({ instrumentId: inst.instrument.id, answers, startedAt: startedAt || undefined, completedAt: new Date().toISOString() });
   };
+
+  // Voice mode drives the card through this controller (same effect as clicking).
+  const live = useRef({ questions, step, answers, total, inst, done: false, submit, start });
+  useEffect(() => {
+    live.current = { questions, step, answers, total, inst, done: completed || submitted, submit, start };
+  });
+  useEffect(() => {
+    if (completed || submitted || !total) return;
+    return registerAssessment({
+      snapshot: (): AssessmentSnapshot | null => {
+        const L = live.current;
+        if (!L.inst || L.done) return null;
+        const qq = L.step >= 0 && L.step < L.total ? L.questions[L.step] : null;
+        return {
+          phase: L.step < 0 ? "intro" : qq ? "question" : "review",
+          index: L.step,
+          total: L.total,
+          answered: Object.keys(L.answers).length,
+          section: qq?.section ?? "",
+          prompt: qq?.prompt ?? "",
+          text: qq?.text ?? "",
+          options: qq?.options ?? [],
+          likert: qq?.likert ?? true,
+          firstUnanswered: L.questions.findIndex((x) => L.answers[x.id] === undefined),
+        };
+      },
+      start: () => live.current.start(),
+      answer: (value: number) => {
+        const L = live.current;
+        const qq = L.questions[L.step];
+        if (!qq || L.done) return;
+        setAnswers((prev) => ({ ...prev, [qq.id]: value }));
+        if (advanceTimer.current) clearTimeout(advanceTimer.current);
+        advanceTimer.current = setTimeout(() => setStep((x) => Math.min(x + 1, L.total)), 220);
+      },
+      back: () => setStep((x) => Math.max(0, x - 1)),
+      goTo: (i: number) => setStep(Math.max(0, Math.min(i, live.current.total))),
+      submit: () => {
+        const L = live.current;
+        if (Object.keys(L.answers).length < L.total || L.done) return false;
+        L.submit();
+        return true;
+      },
+      reveal: () => rootRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }),
+    });
+  }, [completed, submitted, total]);
 
   const onKey = (e: React.KeyboardEvent) => {
     if (!q) return;
