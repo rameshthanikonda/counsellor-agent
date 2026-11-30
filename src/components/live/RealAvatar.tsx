@@ -240,7 +240,7 @@ export default function RealAvatar({
         let gx = 0;
         let gy = 0;
         if (st === "listening" || st === "interrupted") {
-          roll += 0.04;
+          roll += 0.07; // a gentle, attentive head tilt
           if (userTalking) pitch += Math.max(0, Math.sin(t * 2.4)) * 0.025;
         } else if (st === "processing" || st === "connecting" || st === "reconnecting") {
           yaw += 0.06;
@@ -254,9 +254,9 @@ export default function RealAvatar({
           yaw += Math.sin(t * 0.8) * 0.03;
         }
         a.lastE = vis.energy;
-        a.yaw = smooth(a.yaw, yaw, 3, dt);
-        a.pitch = smooth(a.pitch, pitch, speaking ? 7 : 3, dt);
-        a.roll = smooth(a.roll, roll, 2.5, dt);
+        a.yaw = smooth(a.yaw, yaw, 1.8, dt);
+        a.pitch = smooth(a.pitch, pitch, speaking ? 4 : 2, dt);
+        a.roll = smooth(a.roll, roll, 1.6, dt);
         // biped head bones: x = turn, y = tilt, z = nod (down)
         setRot(bones.Neck, a.yaw * 0.4, a.roll * 0.4, -a.pitch * 0.4);
         setRot(bones.Head, a.yaw * 0.6, a.roll * 0.6, -a.pitch * 0.6);
@@ -266,12 +266,15 @@ export default function RealAvatar({
 
         // ----- eyes -----
         if (t > a.nextSac) {
-          a.sx = (Math.random() - 0.5) * 0.08;
-          a.sy = (Math.random() - 0.5) * 0.05;
-          a.nextSac = t + 0.7 + Math.random() * 2.4;
+          // mostly eye contact, with small natural glances
+          const away = Math.random() < 0.25;
+          a.sx = (Math.random() - 0.5) * (away ? 0.12 : 0.04);
+          a.sy = (Math.random() - 0.5) * (away ? 0.06 : 0.025);
+          a.nextSac = t + 1.2 + Math.random() * 2.8;
         }
-        a.gx = smooth(a.gx, gx + a.sx, 20, dt);
-        a.gy = smooth(a.gy, gy + a.sy, 20, dt);
+        const micro = Math.sin(t * 7.3) * 0.004 + Math.sin(t * 11.1) * 0.003; // tiny fixational drift
+        a.gx = smooth(a.gx, gx + a.sx + micro, 16, dt);
+        a.gy = smooth(a.gy, gy + a.sy + micro * 0.6, 16, dt);
         for (const n of ["LEye", "REye"]) setRot(bones[n], 0, a.gx * 0.6, a.gy * 0.5);
 
         // blink
@@ -294,26 +297,28 @@ export default function RealAvatar({
 
         // ----- mouth from the voice -----
         const talk = speaking ? 1 : 0;
-        a.jaw = smooth(a.jaw, Math.min(1, vis.jaw * 1.15) * talk, 40, dt);
-        a.round = smooth(a.round, vis.round * talk, 28, dt);
-        a.wide = smooth(a.wide, vis.wide * talk, 28, dt);
-        a.closed = smooth(a.closed, vis.closed * talk, 40, dt);
-        a.fric = smooth(a.fric, vis.fric * talk, 30, dt);
+        const jt = Math.min(1, vis.jaw * 1.15) * talk;
+        a.jaw = smooth(a.jaw, jt < 0.04 ? 0 : jt, jt > a.jaw ? 26 : talk ? 18 : 34, dt); // opens a bit faster than it closes; shuts promptly when the voice stops
+        a.round = smooth(a.round, vis.round * talk, 16, dt);
+        a.wide = smooth(a.wide, vis.wide * talk, 16, dt);
+        a.closed = smooth(a.closed, vis.closed * talk, talk ? 24 : 34, dt);
+        a.fric = smooth(a.fric, vis.fric * talk, 18, dt);
         const open = a.jaw * (1 - a.closed);
-        a.smile = smooth(a.smile, 0.25 + emo.happy * 0.7 - emo.concern * 0.3 + (st === "listening" ? 0.1 : 0), 3, dt);
+        // warm by default; smiles widen with happy content, soften with concern
+        a.smile = smooth(a.smile, 0.42 + emo.happy * 0.75 - emo.concern * 0.35 + (st === "listening" ? 0.12 : 0) + (speaking ? 0.05 : 0), 3, dt);
         // face bones: local x points up (lips, corners, cheeks, brows move along x); the jaw opens about z
         setRot(bones.MJaw, 0, 0, open * 0.3 + a.round * 0.03);
         setPos(bones.MUpperLip, open * 0.2 + a.fric * 0.08, 0, 0);
         setPos(bones.MBottomLip, -open * 0.28 + a.closed * 0.12, 0, 0);
         for (const [s, side] of [["L", 1], ["R", -1]] as const) {
-          setPos(bones[`${s}MouthCorner`], a.smile * 0.45 + a.wide * 0.08, 0, side * (a.round * 0.25 - a.wide * 0.15));
-          setPos(bones[`${s}Cheek`], a.smile * 0.3, 0, 0);
+          setPos(bones[`${s}MouthCorner`], a.smile * 0.55 + a.wide * 0.08, 0, side * (a.round * 0.25 - a.wide * 0.15 - a.smile * 0.06));
+          setPos(bones[`${s}Cheek`], a.smile * 0.38, 0, 0);
           setPos(bones[`${s}Upperlip`], open * 0.08, 0, 0);
           setPos(bones[`${s}InnerEyebrow`], (a.brow + emo.concern * 0.5) * 0.5, 0, 0);
           setPos(bones[`${s}OuterEyebrow`], a.brow * 0.35, 0, 0);
         }
         setPos(bones.MMiddleEyebrow, (a.brow * 0.3 - emo.concern * 0.2) * 0.5, 0, 0);
-        a.brow = smooth(a.brow, emo.curious * 0.6 + emo.happy * 0.3 + (st === "interrupted" ? 0.8 : 0), 5, dt);
+        a.brow = smooth(a.brow, emo.curious * 0.7 + emo.happy * 0.45 + (st === "interrupted" ? 0.8 : 0) + (st === "listening" && userTalking ? 0.25 : 0), 5, dt);
 
         // ----- camera: webcam framing on the face (model units are centimetres, face looks down +z) -----
         const le = bones.LEye;
@@ -325,11 +330,12 @@ export default function RealAvatar({
           const c = compactRef.current;
           const aspect = w / h;
           const fov = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-          const spanH = c ? 30 : 60 * FRAME.scale;
-          const spanW = c ? 26 : 48 * FRAME.scale;
+          // portrait framing: face, neck and the top of the shoulders
+          const spanH = c ? 30 : 40 * FRAME.scale;
+          const spanW = c ? 26 : 37 * FRAME.scale;
           const z = Math.max(spanH / fov, spanW / (fov * Math.max(aspect, 0.01)));
           a.camZ = a.camZ ? smooth(a.camZ, z, 5, dt) : z;
-          const cy = headPos.y - (c ? 3 : 13 * FRAME.scale);
+          const cy = headPos.y - (c ? 3 : 5.5 * FRAME.scale);
           camera.position.set(0, cy + 3, headPos.z + a.camZ);
           camera.lookAt(0, cy, headPos.z);
         }

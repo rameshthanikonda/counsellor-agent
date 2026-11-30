@@ -1528,6 +1528,21 @@ export default function CareerCounsellorPage() {
     };
   });
   const addLiveTranscript = useCallback((turns: { role: "user" | "assistant"; text: string; at: number }[]) => addVoiceTranscriptRef.current(turns), []);
+  // A detailed written answer from the voice conversation (plan, comparison, maths, code) shows up in the chat now.
+  const addLiveWritten = useCallback((question: string, markdown: string) => {
+    const msg: ChatMessage = {
+      id: `voice-written-${Date.now()}`,
+      role: "assistant",
+      content: `${question ? `**${question.replace(/\*/g, "")}**\n\n` : ""}${markdown}`,
+      timestamp: new Date().toISOString(),
+      voice: true,
+    };
+    const next = [...messagesRef.current, msg];
+    messagesRef.current = next;
+    setMessages(next);
+    syncCurrentSession(next, sessionStateRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     const names: Record<string, string> = {
       progress: "Journey",
@@ -2671,6 +2686,7 @@ export default function CareerCounsellorPage() {
           memoryEnabled={memoryEnabled}
           onClassicVoice={() => setClassicVoice(true)}
           onTranscript={addLiveTranscript}
+          onWritten={addLiveWritten}
         />
       )}
 

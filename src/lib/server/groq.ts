@@ -88,3 +88,46 @@ export async function groqAnswer(
   }
   return null;
 }
+
+/**
+ * Speech-to-text with Groq's free Whisper (whisper-large-v3-turbo): a sharper transcript of what the person said
+ * (Indian accents, fast speech) for the live transcript and memory. Null if Groq isn't configured or busy —
+ * the speech model's own transcript is kept then.
+ */
+const sttCool = { until: 0 };
+export async function groqTranscribe(wav: Uint8Array, language?: string): Promise<string | null> {
+  return (await groqTranscribeFull(wav, language))?.text ?? null;
+}
+
+/** Like groqTranscribe; with no `language` Whisper also reports which language it heard. */
+export async function groqTranscribeFull(wav: Uint8Array, language?: string): Promise<{ text: string; language?: string } | null> {
+  const { key } = readEnv();
+  if (!key || sttCool.until > Date.now()) return null;
+  for (const model of ["whisper-large-v3-turbo", "whisper-large-v3"]) {
+    try {
+      const form = new FormData();
+      form.append("file", new Blob([wav as BlobPart], { type: "audio/wav" }), "turn.wav");
+      form.append("model", model);
+      form.append("response_format", language ? "json" : "verbose_json");
+      form.append("temperature", "0");
+      if (language) form.append("language", language);
+      const r = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}` },
+        body: form,
+        signal: AbortSignal.timeout(8000),
+      });
+      if (r.status === 429) {
+        sttCool.until = Date.now() + Math.min(300, Number(r.headers.get("retry-after") || 60)) * 1000;
+        return null;
+      }
+      if (!r.ok) continue;
+      const j = (await r.json()) as { text?: string; language?: string };
+      const text = String(j?.text || "").trim();
+      return text ? { text, language: j.language } : null;
+    } catch {
+      // try the next model
+    }
+  }
+  return null;
+}

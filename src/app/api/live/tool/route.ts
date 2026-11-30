@@ -5,7 +5,7 @@ import { checkRateLimit } from "@/lib/server/security";
 import { captureServerError } from "@/lib/server/errors";
 import { cleanState } from "@/lib/server/agent/orchestrator";
 import { executeTool, newArtifacts, ToolContext } from "@/lib/server/agent/tools";
-import { isLiveServerTool } from "@/lib/server/live";
+import { isLiveServerTool, thinkDeeply } from "@/lib/server/live";
 import { geminiApiKey, geminiClient } from "@/lib/server/llm";
 
 export const maxDuration = 40;
@@ -80,6 +80,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "INVALID_REQUEST", message: "That request couldn't be read." }, { status: 400 });
   }
   if (!isLiveServerTool(body.name)) return NextResponse.json({ result: { status: "unknown_tool", name: body.name } });
+  if (body.name === "think_deeply") {
+    const a = body.args || {};
+    // the speech model names the argument loosely (question, query, prompt, description…): take whatever it sent
+    const q = String(a.question || a.query || a.prompt || a.description || a.problem || a.task || Object.values(a).filter((v) => typeof v === "string").join("\n") || "");
+    const result = await thinkDeeply(q, a.context ? String(a.context) : undefined, typeof a.lang === "string" ? a.lang : undefined);
+    return NextResponse.json({ result });
+  }
   const state = cleanState(body.sessionState);
   const key = geminiApiKey();
   const ctx: ToolContext = {

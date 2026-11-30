@@ -30,6 +30,8 @@ export interface LiveAgentProps {
   memoryEnabled: boolean;
   /** Older speech-recognition voice mode, offered if live voice can't connect. */
   onClassicVoice?: () => void;
+  /** A detailed written answer (plans, comparisons, maths, code) posted to the chat right away. */
+  onWritten?: (question: string, markdown: string) => void;
   /** The conversation's transcript, handed to the chat when the conversation ends. */
   onTranscript?: (turns: { role: "user" | "assistant"; text: string; at: number }[]) => void;
 }
@@ -186,48 +188,8 @@ export function resolveAppAction(args: Record<string, unknown>): UiAction[] {
   return [];
 }
 
-/** Real-time waveform of whoever is talking: the microphone while the person speaks, Nova's voice while it speaks. */
-function Waveform({ source }: { source: () => AnalyserNode | null }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const c = ref.current;
-    if (!c) return;
-    const g = c.getContext("2d");
-    if (!g) return;
-    let raf = 0;
-    const buf = new Float32Array(512);
-    const draw = () => {
-      raf = requestAnimationFrame(draw);
-      const w = (c.width = c.clientWidth * devicePixelRatio);
-      const h = (c.height = c.clientHeight * devicePixelRatio);
-      g.clearRect(0, 0, w, h);
-      const an = source();
-      g.lineWidth = 2 * devicePixelRatio;
-      g.strokeStyle = "rgba(255,255,255,0.85)";
-      g.beginPath();
-      if (!an) {
-        g.moveTo(0, h / 2);
-        g.lineTo(w, h / 2);
-      } else {
-        const n = Math.min(buf.length, an.fftSize);
-        an.getFloatTimeDomainData(buf.subarray(0, n));
-        for (let i = 0; i < n; i++) {
-          const x = (i / (n - 1)) * w;
-          const y = h / 2 + buf[i] * h * 1.6;
-          if (i) g.lineTo(x, y);
-          else g.moveTo(x, y);
-        }
-      }
-      g.stroke();
-    };
-    draw();
-    return () => cancelAnimationFrame(raf);
-  }, [source]);
-  return <canvas ref={ref} className="w-24 sm:w-32 h-8" aria-hidden="true" data-testid="live-waveform" />;
-}
-
 export default function LiveAgent(props: LiveAgentProps) {
-  const { userKey, firstName, onClose, getSessionState, getScreenName, getScreen, onUiActions, memoryEnabled, onClassicVoice, onTranscript } = props;
+  const { userKey, onClose, getSessionState, getScreenName, getScreen, onUiActions, memoryEnabled, onClassicVoice, onTranscript, onWritten } = props;
   const histKey = `cc_live_history:${userKey}`;
   const prefKey = `cc_live_prefs:${userKey}`;
 
@@ -475,6 +437,14 @@ export default function LiveAgent(props: LiveAgentProps) {
         }),
       });
       const j = (await res.json().catch(() => ({}))) as { result?: Record<string, unknown>; uiActions?: UiAction[]; message?: string };
+      if (name === "think_deeply" && j.result && typeof j.result.written === "string" && j.result.written) {
+        // the detailed version goes into the chat; the model only needs the spoken one
+        const q = String(args.question || args.query || args.prompt || args.description || "").slice(0, 300);
+        onWritten?.(q, j.result.written);
+        const { written: _w, ...rest } = j.result;
+        void _w;
+        j.result = { ...rest, note: "A detailed written version is now in the chat — mention it in a few words." };
+      }
       if (debugOn()) ((window as unknown as { __liveTools: unknown[] }).__liveTools ||= []).push({ name, args, result: j.result });
       if (j.uiActions?.length) {
         onUiActions(j.uiActions);
@@ -482,7 +452,7 @@ export default function LiveAgent(props: LiveAgentProps) {
       }
       return j.result || { status: "error", note: j.message || "That didn't work." };
     },
-    [getScreen, getSessionState, memoryEnabled, onUiActions]
+    [getScreen, getSessionState, memoryEnabled, onUiActions, onWritten]
   );
 
   const start = useCallback(
@@ -527,6 +497,21 @@ export default function LiveAgent(props: LiveAgentProps) {
             setUserSpeaking(s);
           },
           onError: (m) => setError(m),
+          onTurnDone: (userText, usedTools) => {
+            // Safety net: the speech model sometimes *says* it opened or closed something without calling the
+            // action. A clear app command that got no action is carried out here.
+            if (usedTools || !/\b(open|show|go to|goto|take me|switch|close|start|bring up|pull up|turn on|turn off)\b|खोल|తెరువ/i.test(userText)) return;
+            const ui = resolveAppAction({ request: userText });
+            if (!ui.length) return;
+            onUiActions(ui);
+            if (ui.some((u) => u.action === "open_panel" || u.action === "start_assessment")) setMinimized(true);
+            if (debugOn()) ((window as unknown as { __liveTools: unknown[] }).__liveTools ||= []).push({ name: "app_action(auto)", args: { request: userText }, result: ui });
+          },
+          onUnavailable: () => {
+            // all free live-voice quota used: carry on with the standard voice (speech recognition → chat model
+            // with Gemini → Groq fallback → Gemini voice / device voice)
+            if (onClassicVoice) setTimeout(() => onClassicVoice(), 1500);
+          },
           onLatency: (ms) => {
             setLatency(ms);
             if (debugOn()) ((window as unknown as { __liveLatency: number[] }).__liveLatency ||= []).push(ms);
@@ -560,7 +545,7 @@ export default function LiveAgent(props: LiveAgentProps) {
       await conv.start();
       conv.setVolume(volume);
     },
-    [getScreenName, getSessionState, lang, memoryEnabled, onTranscript, persist, runTool, sensitivity, voice, volume]
+    [getScreenName, getSessionState, lang, memoryEnabled, onClassicVoice, onTranscript, onUiActions, persist, runTool, sensitivity, voice, volume]
   );
 
   const end = useCallback(() => {
@@ -677,8 +662,6 @@ export default function LiveAgent(props: LiveAgentProps) {
   const captionRole = turns[turns.length - 1]?.role;
 
   const label = (state === "listening" || state === "processing") && userSpeaking ? "You're speaking…" : muted && active ? "Microphone muted" : STATE_LABEL[state];
-  const dot =
-    conn === "connected" ? "bg-emerald-400" : conn === "offline" ? "bg-zinc-500" : "bg-amber-400 animate-pulse";
   const connText = conn === "connected" ? "Connected" : conn === "connecting" ? "Connecting" : conn === "reconnecting" ? "Reconnecting" : "Offline";
 
   const pickGender = (g: "female" | "male") => {
@@ -715,20 +698,7 @@ export default function LiveAgent(props: LiveAgentProps) {
       ))}
     </div>
   );
-  const micBars = (n: number) => (
-    <span className="flex items-end gap-[3px] h-4" aria-hidden="true">
-      {Array.from({ length: n }, (_, i) => (
-        <span key={i} className="lv-bar" style={{ height: `${userSpeaking && !muted ? 30 + ((i * 37) % 70) : 18}%`, opacity: userSpeaking && !muted ? 1 : 0.4 }} />
-      ))}
-    </span>
-  );
   const talking = state === "speaking";
-  const waveSource = useCallback((): AnalyserNode | null => {
-    const c = convRef.current;
-    if (!c) return null;
-    if (c.state === "speaking") return c.player?.analyser ?? null;
-    return userSpeakingRef.current ? c.micAnalyser : null;
-  }, []);
 
   // cards that need the user: blocked links, approval for a shell command, what's being done on the computer
   const actionCards = (
@@ -845,136 +815,80 @@ export default function LiveAgent(props: LiveAgentProps) {
         </div>
       ) : (
         <>
-          {/* top bar: who you're talking to, call time, window controls ( – minimise, × close ) */}
-          <header className="relative z-10 flex items-center gap-2 px-3 sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-full lv-logo grid place-items-center text-[14px] font-semibold text-white">N</div>
-              <div className="min-w-0">
-                <div className="text-[15px] font-semibold text-white leading-tight">Nova</div>
-                <div className="flex items-center gap-1.5 text-[11.5px] text-white/60 leading-tight" data-testid="live-conn" title={model ? `Model: ${model}` : undefined}>
-                  <span className={`w-1.5 h-1.5 rounded-full ${dot}`} />
-                  <span>{active ? `${connText} · ` : ""}</span>
-                  <span className="tabular-nums" data-testid="live-timer">
-                    {active ? fmt(elapsed) : "AI assistant"}
-                  </span>
-                  {active && latency !== null && (
-                    <span className="tabular-nums text-white/45" title="Time from the end of your speech to the start of the reply" data-testid="live-latency">
-                      · reply {(latency / 1000).toFixed(1)} s
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-            <div className="flex-1" />
-            <div className="hidden md:block">{langSeg}</div>
-            <div className="flex items-center gap-0.5">
-              <button type="button" onClick={() => setPanel(panel === "transcript" ? null : "transcript")} aria-label="Transcript" aria-pressed={panel === "transcript"} className="lv-icon-btn">
-                <Icon d={I.list} />
-              </button>
-              <button type="button" onClick={() => setPanel(panel === "history" ? null : "history")} aria-label="Conversation history" aria-pressed={panel === "history"} className="lv-icon-btn">
-                <Icon d={I.clock} />
-              </button>
-              <button type="button" onClick={() => setPanel(panel === "settings" ? null : "settings")} aria-label="Settings" aria-pressed={panel === "settings"} className="lv-icon-btn">
-                <Icon d={I.gear} />
-              </button>
-              <span className="w-px h-5 bg-white/10 mx-1" />
-              <button type="button" onClick={() => setMinimized(true)} aria-label="Minimize" title="Minimize" className="lv-icon-btn" data-testid="live-minimize">
-                <Icon d={I.min} />
-              </button>
-              <button type="button" onClick={close} aria-label="Close" title="Close" className="lv-icon-btn hover:!bg-red-600" data-testid="live-close">
-                <Icon d={I.x} />
-              </button>
-            </div>
+          {/* minimal, like ChatGPT voice: a few quiet icons top-right, the presenter, a caption, two buttons */}
+          <header className="relative z-10 flex items-center justify-end gap-1 px-3 sm:px-5 pt-[max(0.75rem,env(safe-area-inset-top))]">
+            <span className="sr-only" data-testid="live-conn" title={model ? `Model: ${model}` : undefined}>
+              {connText}
+            </span>
+            {active && (
+              <span className="mr-auto pl-1 tabular-nums text-[12px] text-white/40" data-testid="live-timer">
+                {fmt(elapsed)}
+                {latency !== null && <span data-testid="live-latency"> · {(latency / 1000).toFixed(1)} s</span>}
+              </span>
+            )}
+            <button type="button" onClick={() => setPanel(panel === "transcript" ? null : "transcript")} aria-label="Transcript" aria-pressed={panel === "transcript"} className="lv-icon-btn">
+              <Icon d={I.list} />
+            </button>
+            <button type="button" onClick={() => setPanel(panel === "settings" ? null : "settings")} aria-label="Settings" aria-pressed={panel === "settings"} className="lv-icon-btn">
+              <Icon d={I.gear} />
+            </button>
+            <button type="button" onClick={() => setMinimized(true)} aria-label="Minimize" title="Minimize" className="lv-icon-btn" data-testid="live-minimize">
+              <Icon d={I.min} />
+            </button>
           </header>
 
-          {/* the call: Nova's video tile, your tile, live captions */}
-          <main className="relative z-10 flex-1 min-h-0 flex flex-col items-center justify-center gap-3 px-3 sm:px-6">
-            <div
-              className="relative w-full max-w-[920px] aspect-[3/4] sm:aspect-video max-h-full min-h-0 rounded-[26px] overflow-hidden lv-tile"
-              data-talking={talking ? "1" : "0"}
-              data-listening={state === "listening" ? "1" : "0"}
-              style={{ maxHeight: "min(100%, 70vh)" }}
+          <main className="relative z-10 flex-1 min-h-0 flex flex-col items-center justify-center gap-6 px-4">
+            <button
+              type="button"
+              className="relative lv-portrait shrink-0 cursor-default"
+              onClick={() => talking && convRef.current?.interrupt()}
+              aria-label={talking ? "Interrupt" : "Nova"}
+              title={talking ? "Tap to interrupt" : undefined}
+              data-testid="live-interrupt"
+              style={{ width: "min(46vh, 80vw, 400px)", height: "min(46vh, 80vw, 400px)" }}
             >
-              <Presenter drive={drive} gender={gender} className="absolute inset-0" onFail={onRealFail} />
-              <div className="absolute top-3 left-3 flex items-center gap-2 px-2.5 py-1 rounded-full lv-nametag text-[12px] text-white" data-testid="live-state-label" aria-live="polite">
-                <span className={`lv-state-dot lv-${state}`} />
-                {label}
+              <div className="absolute inset-0 rounded-full overflow-hidden lv-portrait-inner">
+                <Presenter drive={drive} gender={gender} className="absolute inset-0" onFail={onRealFail} />
               </div>
-              <div className="absolute bottom-3 left-3 flex items-center gap-2 px-2.5 py-1 rounded-lg lv-nametag text-[12.5px] text-white">
-                <span className="font-semibold">Nova</span>
-              </div>
-              {/* you */}
-              <div className="absolute bottom-3 right-3 w-24 h-16 sm:w-36 sm:h-24 rounded-xl lv-self grid place-items-center" data-talking={userSpeaking && !muted ? "1" : "0"}>
-                <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-zinc-600 grid place-items-center text-white font-semibold text-[15px]">{(firstName || "Y").slice(0, 1).toUpperCase()}</div>
-                <div className="absolute bottom-1.5 left-2 right-2 flex items-center justify-between text-[10.5px] text-white/75">
-                  <span>You</span>
-                  {muted ? <Icon d={I.micOff} className="w-3.5 h-3.5 text-red-300" /> : micBars(3)}
-                </div>
-              </div>
-            </div>
-
-            <div className="w-full max-w-3xl flex flex-col items-center gap-2 pointer-events-none">
+            </button>
+            <span className="sr-only" data-testid="live-state-label" aria-live="polite">
+              {label}
+            </span>
+            <div className="w-full max-w-2xl flex flex-col items-center gap-2 pointer-events-none">
               <p
-                className={`lv-caption text-center text-[15px] sm:text-[17px] leading-relaxed min-h-[3rem] line-clamp-3 ${captionRole === "user" ? "text-white/60 italic" : "text-white/95"}`}
+                className={`text-center text-[16px] sm:text-[17px] leading-relaxed min-h-[3.2rem] line-clamp-3 ${captionRole === "user" ? "text-white/45" : "text-white/85"}`}
                 data-testid="live-caption"
               >
-                {caption || (state === "idle" ? `Hi${firstName ? ` ${firstName}` : ""} — press Start and ask me anything. You can interrupt me any time.` : "")}
+                {caption || (state === "connecting" ? "…" : "")}
               </p>
               {actionCards}
               {error && (
-                <div className="pointer-events-auto max-w-md text-center text-[13px] text-amber-100 bg-amber-500/10 border border-amber-400/30 rounded-2xl px-4 py-2" role="alert" data-testid="live-error">
+                <div className="pointer-events-auto max-w-md text-center text-[13px] text-white/70" role="alert" data-testid="live-error">
                   {error}
                   {state === "error" && onClassicVoice && (
-                    <button type="button" onClick={onClassicVoice} className="block mx-auto mt-1 underline text-amber-50">
-                      Use the classic voice mode instead
+                    <button type="button" onClick={onClassicVoice} className="block mx-auto mt-1 underline">
+                      Use the standard voice mode instead
                     </button>
                   )}
                 </div>
               )}
-              {endNote && !active && <div className="text-[13px] text-white/60">{endNote}</div>}
+              {endNote && !active && <div className="text-[13px] text-white/45">{endNote}</div>}
             </div>
           </main>
 
-          {/* call controls */}
-          <div className="relative z-10 flex flex-col items-center gap-2.5 px-3 pb-[max(1.1rem,env(safe-area-inset-bottom))] pt-3">
-            {!active && (
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                {genderSeg}
-                <span className="md:hidden">{langSeg}</span>
-              </div>
+          <div className="relative z-10 flex items-center justify-center gap-6 px-3 pb-[max(1.6rem,env(safe-area-inset-bottom))] pt-2">
+            {active ? (
+              <button type="button" onClick={toggleMute} aria-label={muted ? "Unmute microphone" : "Mute microphone"} aria-pressed={muted} className="lv-round-btn" data-testid="live-mute">
+                <Icon d={muted ? I.micOff : I.mic} className="w-6 h-6" />
+              </button>
+            ) : (
+              <button type="button" onClick={() => void start(continueFrom.current || undefined)} className="lv-round-btn" data-testid="live-start" aria-label={state === "ended" || state === "error" ? "Start again" : "Start"}>
+                <Icon d={I.mic} className="w-6 h-6" />
+              </button>
             )}
-            <div className="flex items-center gap-3 sm:gap-4">
-              {active ? (
-                <>
-                  <button type="button" onClick={toggleMute} aria-label={muted ? "Unmute microphone" : "Mute microphone"} aria-pressed={muted} className="relative lv-round-btn" data-testid="live-mute">
-                    {!muted && <span ref={micRingRef} className="absolute inset-0 rounded-full lv-mic-ring" />}
-                    <Icon d={muted ? I.micOff : I.mic} className="w-6 h-6 relative" />
-                  </button>
-                  <button type="button" onClick={() => setPanel(panel === "transcript" ? null : "transcript")} aria-label="Captions and transcript" aria-pressed={panel === "transcript"} className="lv-round-btn hidden sm:grid">
-                    <Icon d={I.list} className="w-6 h-6" />
-                  </button>
-                  <Waveform source={waveSource} />
-                  {talking && (
-                    <button type="button" onClick={() => convRef.current?.interrupt()} className="lv-round-btn" aria-label="Interrupt" title="Interrupt (or just start talking)" data-testid="live-interrupt">
-                      <Icon d={I.hand} className="w-6 h-6" />
-                    </button>
-                  )}
-                  <button type="button" onClick={end} className="lv-end-btn" data-testid="live-end" aria-label="Stop">
-                    <Icon d={I.stop} className="w-5 h-5" />
-                    <span>Stop</span>
-                  </button>
-                </>
-              ) : (
-                <button type="button" onClick={() => void start(continueFrom.current || undefined)} className="lv-start-btn" data-testid="live-start">
-                  <Icon d={I.mic} className="w-5 h-5" />
-                  <span>{state === "ended" || state === "error" ? "Start again" : "Start"}</span>
-                </button>
-              )}
-              <div className="hidden sm:flex items-center gap-2 pl-2">
-                <Icon d={I.vol} className="w-4 h-4 text-white/60" />
-                <input type="range" min={0} max={1} step={0.05} value={volume} onChange={(e) => setVolume(Number(e.target.value))} aria-label="Volume" className="lv-range w-24" />
-              </div>
-            </div>
+            <button type="button" onClick={active ? end : close} className="lv-round-btn" data-testid={active ? "live-end" : "live-close"} aria-label={active ? "Stop" : "Close"}>
+              <Icon d={I.x} className="w-6 h-6" />
+            </button>
           </div>
 
           {/* side panel / bottom sheet */}
@@ -983,6 +897,11 @@ export default function LiveAgent(props: LiveAgentProps) {
               <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
                 <h2 className="text-sm font-semibold text-white">{panel === "transcript" ? "Live transcript" : panel === "history" ? (viewing ? new Date(viewing.startedAt).toLocaleString() : "Past conversations") : "Voice settings"}</h2>
                 <div className="flex items-center gap-1">
+                  {panel === "transcript" && (
+                    <button type="button" onClick={() => setPanel("history")} className="text-[12px] text-white/60 hover:text-white px-2 py-1 rounded-lg hover:bg-white/10" data-testid="live-open-history">
+                      Past
+                    </button>
+                  )}
                   {panel === "transcript" && turns.length > 0 && (
                     <button type="button" onClick={clearConversation} className="text-[12px] text-white/60 hover:text-white px-2 py-1 rounded-lg hover:bg-white/10" data-testid="live-clear">
                       Clear

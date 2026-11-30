@@ -35,6 +35,8 @@ export interface LiveTurn {
   interrupted?: boolean;
   /** speech in another language than the call's (not shown, not answered) */
   ignored?: boolean;
+  /** text replaced by the sharper Whisper transcript */
+  refined?: boolean;
 }
 
 /** Share (0..1) of the letters in `text` that are not in the call language's script (each mode is one language only). */

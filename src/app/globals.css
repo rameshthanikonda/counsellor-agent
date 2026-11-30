@@ -362,7 +362,7 @@ button, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation
 
 /* ───────────────────────── Live voice call (Nova) — professional call palette ───────────────────────── */
 .lv-stage {
-  background: #0a0a0a;
+  background: #000;
   color: #fff;
   animation: lv-fade 0.3s ease-out;
   overscroll-behavior: contain;
@@ -400,8 +400,8 @@ button, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation
 .lv-danger:hover { background: #ef4444; }
 .lv-danger-soft { background: rgba(239, 68, 68, 0.18) !important; color: #fecaca !important; }
 .lv-round-btn {
-  width: 3.4rem; height: 3.4rem; border-radius: 9999px; display: grid; place-items: center; cursor: pointer;
-  background: rgba(255, 255, 255, 0.1); color: #fff; transition: background 0.15s, transform 0.15s;
+  width: 3.6rem; height: 3.6rem; border-radius: 9999px; display: grid; place-items: center; cursor: pointer;
+  background: #262626; color: #fff; transition: background 0.15s, transform 0.15s;
 }
 .lv-round-btn:hover { background: rgba(255, 255, 255, 0.16); }
 .lv-round-btn:active { transform: scale(0.95); }
@@ -449,3 +449,6 @@ button, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation
   .lv-stage, .lv-mini-enter, .lv-listening, .lv-speaking, .lv-processing { animation: none; }
 }
 .lv-caption { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
+/* Nova's portrait: a plain disc, no glow */
+.lv-portrait { border-radius: 9999px; }
+.lv-portrait-inner { background: #e9e6e2; }

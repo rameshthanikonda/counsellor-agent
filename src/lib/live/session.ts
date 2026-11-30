@@ -34,6 +34,10 @@ export interface LiveCallbacks {
   onEnded?: (reason: string) => void;
   /** time from the end of the person's speech to the first sound of the reply */
   onLatency?: (ms: number) => void;
+  /** a reply finished: what the person had said, and whether any tool was used for it */
+  onTurnDone?: (userText: string, usedTools: boolean) => void;
+  /** every live route is out of quota / unavailable: the app switches to the standard voice pipeline */
+  onUnavailable?: () => void;
 }
 
 /** Speech while Nova is talking must last this long to interrupt it; shorter = "hmm", "okay", "right", a cough. */
@@ -194,7 +198,31 @@ export class LiveConversation {
   /** the first audio of a reply waits (≤ 1.5 s) until the words it answers are known to be in the call's language */
   private held: { data: string; rate: number }[] = [];
   private holdTimer: ReturnType<typeof setTimeout> | null = null;
+  /** English mode: the reply waits (≤ 1.2 s) for Whisper to confirm the person actually spoke English */
+  private gateOpen = true;
+  private gateTimer: ReturnType<typeof setTimeout> | null = null;
+  private openGate() {
+    if (this.gateTimer) clearTimeout(this.gateTimer);
+    this.gateTimer = null;
+    this.gateOpen = true;
+    if (this.held.length) this.releaseHeld();
+  }
+  private rejectTurn(startedAt: number) {
+    // they spoke another language: nothing of this turn is answered or shown
+    if (this.gateTimer) clearTimeout(this.gateTimer);
+    this.gateTimer = null;
+    this.gateOpen = true;
+    this.suppress = true;
+    this.held = [];
+    this.player?.flush();
+    // only the turn that was checked (never an earlier, answered question)
+    for (const t of this.turns) if (t.role === "user" && t.at >= startedAt - 1000) t.ignored = true;
+    for (const t of this.turns) if (t.role === "assistant" && t.at > this.lastTurnDoneAt) t.ignored = true;
+    this.aiTurn = null;
+    this.emitTurns();
+  }
   private releaseHeld() {
+    if (!this.gateOpen) return; // still waiting for the language check
     if (this.holdTimer) clearTimeout(this.holdTimer);
     this.holdTimer = null;
     const chunks = this.held.splice(0);
@@ -355,7 +383,9 @@ export class LiveConversation {
       this.bargePending = false;
       // replay what the learner said while we were reconnecting (only the last few seconds matter)
       const backlog = this.pendingAudio.splice(0);
-      const voiced = this.greeted && backlog.length > 0;
+      // only replay if they actually spoke while the connection was down (the mic also captures silence)
+      const voiced = this.greeted && backlog.length > 0 && this.spokeWhileDown;
+      this.spokeWhileDown = false;
       if (voiced) {
         // what they said during the blip becomes one turn on the new connection
         this.activityOpen = true;
@@ -371,8 +401,19 @@ export class LiveConversation {
           turns: [{ role: "user", parts: [{ text: "(The learner just opened a live voice conversation. Greet them warmly and briefly, by first name if you know it, and let them know they can ask you anything at all. Do not mention careers, studies or the app. One or two short sentences.)" }] }],
           turnComplete: true,
         });
-      } else if (!this.player?.playing) {
-        this.set("listening");
+      } else {
+        // the connection dropped before the last question was answered: ask it again on the new connection
+        const last = [...this.turns].reverse().find((t) => !t.ignored && t.text.trim());
+        if (last && last.role === "user" && !voiced && Date.now() - last.at < 60_000 && this.reasked !== last.id) {
+          this.reasked = last.id; // once per question: never a loop
+          this.set("processing");
+          const results = this.lastToolResults && this.lastToolResults.at >= last.at ? this.lastToolResults.items : null;
+          this.lastToolResults = null;
+          const text = results
+            ? `${last.text.trim()}\n\n(The connection dropped after your tools had already finished. Their results — use them, don't call the tools again: ${JSON.stringify(results).slice(0, 3000)}. Now answer them directly and naturally.)`
+            : last.text.trim();
+          session.sendClientContent({ turns: [{ role: "user", parts: [{ text }] }], turnComplete: true });
+        } else if (!this.player?.playing) this.set("listening");
       }
     } catch (e) {
       const status = (e as Error & { status?: number }).status;
@@ -380,7 +421,11 @@ export class LiveConversation {
       if (gen !== this.generation) return; // a newer attempt already took over
       this.noteRefusal((e as Error)?.message || "");
       if (status === 429) return this.scheduleReconnect((e as Error).message);
-      if (status === 503 && this.retry >= 1) return this.fail((e as Error).message);
+      if (status === 503 && this.retry >= 1) {
+        this.fail("Live voice has reached today's free limit — switching to standard voice…");
+        this.cb.onUnavailable?.();
+        return;
+      }
       this.scheduleReconnect((e as Error)?.message || "Couldn't connect.");
     } finally {
       this.connecting = false;
@@ -390,10 +435,13 @@ export class LiveConversation {
   /** Quota refusals are per model: skip this route next time so the conversation moves to another model/key. */
   private noteRefusal(reason: string, code?: number) {
     const c = code ?? Number(/\(code (\d{4})\)/.exec(reason)?.[1] || 0);
-    // 1011 = quota for this model; 1007 = this model rejects part of the config → both mean "use another route"
-    if (this.route && (c === 1011 || c === 1007 || /quota|exceeded|exhaust|resource|rate|not supported/i.test(reason))) {
+    // out of quota (remembered until the daily reset) or this model rejects the config: use another route.
+    // A plain "internal error" (also 1011) is a one-off on Google's side: reconnect to the same model.
+    const quota = /quota|exceeded|exhaust|billing|resource_exhausted/i.test(reason);
+    const unsupported = c === 1007 || /not supported/i.test(reason);
+    if (this.route && (quota || unsupported)) {
       if (!this.skipRoutes.includes(this.route)) this.skipRoutes.push(this.route);
-      saveSkip(this.route);
+      if (quota) saveSkip(this.route);
       this.handle = null;
       this.retry = Math.max(0, this.retry - 1); // switching model isn't a failing connection
     }
@@ -401,11 +449,14 @@ export class LiveConversation {
 
   private onDrop(reason: string, code?: number) {
     if (this.closing) return;
+    console.warn(`[live] connection closed (${code ?? "?"}): ${reason}`);
     this.session = null;
     this.ready = false;
     this.noteRefusal(reason, code);
-    // 1008 = policy (bad/expired token / handle) → the handle can't be reused; start fresh with the transcript
-    if (code === 1008 || /handle|resum/i.test(reason)) this.handle = null;
+    // 1008 = policy (bad/expired token / handle) → the handle can't be reused; start fresh with the transcript.
+    // An internal error usually comes from a tool round-trip: resuming would restore that broken state and fail
+    // again, so the next session starts fresh with the transcript too.
+    if (code === 1008 || /handle|resum|internal/i.test(reason)) this.handle = null;
     this.scheduleReconnect(reason);
   }
 
@@ -499,13 +550,79 @@ export class LiveConversation {
   private openActivity(lead?: string[]) {
     if (this.activityOpen || !this.socketOpen() || !this.ready) return;
     this.activityOpen = true;
+    this.turnPcm = [];
+    this.turnStartedAt = Date.now();
     for (const c of lead && lead.length ? lead : this.recent.splice(0)) this.rawSend(c);
   }
 
   /** ~640 ms of silence at once: the server's detector closes the turn immediately */
   private silenceBurst() {
     const zero = SILENT_CHUNK();
+    this.bursting = true;
     for (let i = 0; i < 20; i++) this.rawSend(zero);
+    this.bursting = false;
+  }
+  private bursting = false;
+  /** the person's audio for the current turn (sent again to Whisper for a sharper transcript) */
+  private turnPcm: string[] = [];
+  private turnStartedAt = 0;
+
+  /**
+   * Second opinion on what they said: Groq Whisper (free) transcribes the turn's audio; its text replaces the
+   * speech model's quick transcript in the transcript, chat and memory. The conversation never waits for it.
+   */
+  private transcribeTurn(chunks: string[], startedAt: number) {
+    if (chunks.length < 20) return; // under ~0.6 s
+    const parts = chunks.map((c) => Uint8Array.from(atob(c), (ch) => ch.charCodeAt(0)));
+    const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let o = 0;
+    for (const p of parts) {
+      all.set(p, o);
+      o += p.length;
+    }
+    let bin = "";
+    for (let i = 0; i < all.length; i += 0x8000) bin += String.fromCharCode(...all.subarray(i, i + 0x8000));
+    const gen = this.generation;
+    // English mode, a real utterance (> 1.2 s): Whisper also checks which language was spoken before Nova answers
+    const check = this.lang === "en" && chunks.length > 38;
+    if (check) {
+      this.gateOpen = false;
+      if (this.gateTimer) clearTimeout(this.gateTimer);
+      this.gateTimer = setTimeout(() => this.openGate(), 900);
+    }
+    void fetch("/api/live/transcribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pcm: btoa(bin), lang: this.lang, detect: check }) })
+      .then((r) => r.json())
+      .then((j: { text?: string | null; language?: string | null }) => {
+        if (check && gen === this.generation) {
+          const heardOther = j.language && !/^en/i.test(j.language) && j.text && foreignShare(j.text, "en") >= 0.5;
+          if (heardOther) {
+            this.rejectTurn(startedAt);
+            return;
+          }
+          this.openGate();
+        }
+        // Whisper sometimes invents "Thank you." on silence: drop such stock phrases at the edges
+        const text = (j.text || "")
+          .replace(/\s+/g, " ")
+          .replace(/^(thank you|thanks for watching|you)[.!]?\s+/i, "")
+          .replace(/\s+(thank you|thanks for watching)[.!]?$/i, "")
+          .trim();
+        if (!text || this.closing || gen !== this.generation) return;
+        const apply = () => {
+          const turn = [...this.turns].reverse().find((t) => t.role === "user" && !t.ignored && t.at >= startedAt - 1500);
+          if (!turn) return false;
+          if (foreignShare(text, this.lang) >= 0.5) return true; // Whisper heard another language: keep the original
+          // only a fuller transcript replaces the quick one (never a fragment of it)
+          const words = (x: string) => x.trim().split(/\s+/).filter(Boolean).length;
+          if (words(text) < Math.max(2, words(turn.text) * 0.8)) return true;
+          turn.text = " " + text;
+          turn.refined = true;
+          this.emitTurns();
+          return true;
+        };
+        if (!apply()) setTimeout(apply, 1500);
+      })
+      .catch(() => undefined);
   }
 
   private closeActivity() {
@@ -513,8 +630,9 @@ export class LiveConversation {
     this.endpointTimer = null;
     this.pauseBuf = [];
     if (!this.activityOpen) return;
-    this.activityOpen = false;
     this.silenceBurst();
+    this.activityOpen = false;
+    this.transcribeTurn(this.turnPcm.splice(0), this.turnStartedAt);
     this.speechEndAt = performance.now();
     if (this.state === "listening" || this.state === "interrupted") this.set("processing");
   }
@@ -532,6 +650,7 @@ export class LiveConversation {
   }
 
   private rawSend(b64: string) {
+    if (this.activityOpen && !this.bursting && this.turnPcm.length < 940) this.turnPcm.push(b64); // ≤ 30 s per turn
     try {
       this.session?.sendRealtimeInput({ audio: { data: b64, mimeType: "audio/pcm;rate=16000" } });
     } catch {
@@ -565,6 +684,8 @@ export class LiveConversation {
     this.cb.onUserSpeaking?.(speaking);
     if (speaking) {
       this.lastActivity = Date.now();
+      if (!this.ready) this.spokeWhileDown = true;
+      const replyPending = this.state === "processing" && this.speechEndAt > 0;
       this.speechEndAt = 0;
       if (this.endpointTimer) {
         // they carried on after a pause: same turn — the server hears it as continuous speech
@@ -577,7 +698,9 @@ export class LiveConversation {
       this.speechStartAt = performance.now();
       // They talk over Nova: lower its voice at once, and hold their audio until it's clearly an interruption
       // (a "hmm" or "okay" shouldn't stop it).
-      if (this.player?.playing || this.generating) {
+      // Nova is busy with a reply (speaking, streaming, running a tool, or about to answer): a short sound is a
+      // backchannel, only real speech interrupts
+      if (this.player?.playing || this.generating || this.pendingTools.size > 0 || replyPending) {
         this.bargePending = true;
         this.bargeBuf = this.recent.slice(-26); // include the ~0.8 s before the VAD was sure: their first words
         this.player?.setDucked(true);
@@ -614,6 +737,8 @@ export class LiveConversation {
     if (!sc) return;
     if (sc.interrupted) {
       this.cutoff = false; // the server stopped the old reply; what comes next answers the new question
+      // its tool calls were cancelled with it: answering them later makes the server drop the connection
+      this.pendingTools.clear();
       this.held = [];
       this.player?.flush();
       if (this.aiTurn) {
@@ -634,7 +759,8 @@ export class LiveConversation {
         // a new learner turn ends the previous counsellor turn
         this.aiTurn = null;
       }
-      this.userTurn.text = (this.userTurn.text + heard).replace(/\s+/g, " ");
+      // once Whisper's fuller transcript has replaced the line, the quick transcript's late fragments are ignored
+      if (!this.userTurn.refined) this.userTurn.text = (this.userTurn.text + heard).replace(/\s+/g, " ");
       // Telugu speech is sometimes written in Kannada or Devanagari letters: shift it back to Telugu letters
       // (Indian scripts sit at parallel code points, so Devanagari and Kannada map straight onto Telugu letters)
       if (this.lang === "te")
@@ -670,7 +796,7 @@ export class LiveConversation {
       if (p.inlineData?.data && p.inlineData.mimeType?.startsWith("audio") && !this.suppress && !this.cutoff) {
         const rate = Number(/rate=(\d+)/.exec(p.inlineData.mimeType)?.[1]) || 24000;
         const answering = this.turns.some((t) => t.role === "user");
-        if (this.held.length || (answering && !this.heardThisTurn && !this.player?.playing)) {
+        if (this.held.length || !this.gateOpen || (answering && !this.heardThisTurn && !this.player?.playing)) {
           // hold the start of this reply until we know what it answers is in the call's language
           this.held.push({ data: p.inlineData.data, rate });
           if (!this.holdTimer) this.holdTimer = setTimeout(() => this.releaseHeld(), 1500);
@@ -697,6 +823,9 @@ export class LiveConversation {
       return;
     }
     if (sc.turnComplete) {
+      const lastUser = [...this.turns].reverse().find((t) => t.role === "user" && !t.ignored);
+      if (lastUser && this.aiTurn) this.cb.onTurnDone?.(lastUser.text, this.toolsThisTurn || this.pendingTools.size > 0);
+      this.toolsThisTurn = false;
       this.heardThisTurn = false;
       this.lastTurnDoneAt = Date.now();
       if (this.held.length && !this.suppress) this.releaseHeld();
@@ -721,8 +850,18 @@ export class LiveConversation {
     }
   }
 
+  private toolsThisTurn = false;
+  private spokeWhileDown = false;
+  private reasked = "";
+  private lastToolResults: { at: number; items: { name: string; response: Record<string, unknown> }[] } | null = null;
   private async handleTools(calls: { id?: string; name?: string; args?: Record<string, unknown> }[]) {
+    this.toolsThisTurn = true;
     this.set("processing");
+    try {
+      if (localStorage.getItem("liveDebug") === "1") ((window as unknown as { __liveCalls: unknown[] }).__liveCalls ||= []).push(...calls.map((c) => ({ name: c.name, at: Date.now() })));
+    } catch {
+      // storage blocked
+    }
     const responses = await Promise.all(
       calls.map(async (c) => {
         const id = c.id || uid();
@@ -744,6 +883,9 @@ export class LiveConversation {
       })
     );
     const ok = responses.filter(Boolean) as { id: string; name?: string; response: Record<string, unknown> }[];
+    // kept briefly: if the server drops the connection while taking these results (it sometimes does), the new
+    // connection is given the results directly instead of running the tools again
+    if (ok.length) this.lastToolResults = { at: Date.now(), items: ok.map((o) => ({ name: o.name || "", response: o.response })) };
     if (ok.length && this.socketOpen() && !this.closing) {
       try {
         this.session?.sendToolResponse({ functionResponses: ok });
@@ -867,6 +1009,7 @@ export class LiveConversation {
     if (this.interruptTimer) clearTimeout(this.interruptTimer);
     if (this.duckTimer) clearTimeout(this.duckTimer);
     if (this.holdTimer) clearTimeout(this.holdTimer);
+    if (this.gateTimer) clearTimeout(this.gateTimer);
     if (this.endpointTimer) clearTimeout(this.endpointTimer);
     this.held = [];
     window.removeEventListener("online", this.onlineHandler);
