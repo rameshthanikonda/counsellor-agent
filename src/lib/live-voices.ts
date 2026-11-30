@@ -1,18 +1,30 @@
-/** Voices of the live (speech-to-speech) counsellor. Shared by the server (validation) and the UI (picker). */
+/** Voices of the live (speech-to-speech) assistant. Shared by the server (validation) and the UI (picker). */
 export const LIVE_VOICES = [
-  { id: "Aoede", label: "Aoede", tone: "Warm and easy-going" },
-  { id: "Kore", label: "Kore", tone: "Calm and clear" },
-  { id: "Puck", label: "Puck", tone: "Upbeat and lively" },
-  { id: "Charon", label: "Charon", tone: "Deep and informative" },
-  { id: "Leda", label: "Leda", tone: "Young and friendly" },
-  { id: "Orus", label: "Orus", tone: "Steady and confident" },
-  { id: "Zephyr", label: "Zephyr", tone: "Bright and encouraging" },
-  { id: "Fenrir", label: "Fenrir", tone: "Energetic" },
+  { id: "Aoede", label: "Aoede", gender: "female", tone: "Warm and easy-going" },
+  { id: "Kore", label: "Kore", gender: "female", tone: "Calm and clear" },
+  { id: "Leda", label: "Leda", gender: "female", tone: "Young and friendly" },
+  { id: "Zephyr", label: "Zephyr", gender: "female", tone: "Bright and encouraging" },
+  { id: "Charon", label: "Charon", gender: "male", tone: "Deep and informative" },
+  { id: "Orus", label: "Orus", gender: "male", tone: "Steady and confident" },
+  { id: "Puck", label: "Puck", gender: "male", tone: "Upbeat and lively" },
+  { id: "Fenrir", label: "Fenrir", gender: "male", tone: "Energetic" },
 ] as const;
 
 export type LiveVoiceId = (typeof LIVE_VOICES)[number]["id"];
+export type LiveGender = "female" | "male";
 export const DEFAULT_LIVE_VOICE: LiveVoiceId = "Aoede";
+export const DEFAULT_MALE_VOICE: LiveVoiceId = "Charon";
 export const isLiveVoice = (v: unknown): v is LiveVoiceId => LIVE_VOICES.some((x) => x.id === v);
+export const voiceGender = (v: LiveVoiceId): LiveGender => LIVE_VOICES.find((x) => x.id === v)?.gender ?? "female";
+
+/** Each language is its own mode: the speech model listens and transcribes in that language only. */
+export const LIVE_LANGS = [
+  { id: "en", label: "English", native: "English", asr: ["en-IN"] },
+  { id: "hi", label: "Hindi", native: "हिन्दी", asr: ["hi-IN"] },
+  { id: "te", label: "Telugu", native: "తెలుగు", asr: ["te-IN"] },
+] as const;
+export type LiveLang = (typeof LIVE_LANGS)[number]["id"];
+export const isLiveLang = (v: unknown): v is LiveLang => LIVE_LANGS.some((x) => x.id === v);
 
 /** One line of the conversation transcript. */
 export interface LiveTurn {

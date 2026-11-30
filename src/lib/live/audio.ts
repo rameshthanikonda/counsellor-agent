@@ -54,6 +54,9 @@ export class MicCapture {
   private speaking = false;
   private voicedMs = 0;
   private quietMs = 0;
+  /** the last few frames before speech starts, so the first syllable isn't cut by the noise gate */
+  private preroll: ArrayBuffer[] = [];
+
   /** 0 = hard to interrupt, 1 = very easy. */
   sensitivity = 0.6;
 
@@ -99,7 +102,7 @@ export class MicCapture {
     const out = this.cb.outputLevel?.() ?? 0;
     // A voice must stand clearly above the room noise — and above the counsellor's own echo while it talks.
     const echoFloor = out > 0.02 ? 0.01 + out * 0.1 * (1.5 - this.sensitivity) : 0;
-    const threshold = Math.max(this.noise * 3, 0.012, echoFloor);
+    const threshold = Math.max(this.noise * (3.6 - this.sensitivity), 0.014 + (1 - this.sensitivity) * 0.01, echoFloor);
     const voiced = rms > threshold;
     if (voiced) {
       this.voicedMs += frameMs;
@@ -108,16 +111,21 @@ export class MicCapture {
       this.quietMs += frameMs;
       if (this.quietMs > 160) this.voicedMs = 0;
     }
-    const nowSpeaking = this.speaking ? this.quietMs < 480 : this.voicedMs >= 96;
+    const nowSpeaking = this.speaking ? this.quietMs < 600 : this.voicedMs >= 96;
     if (nowSpeaking !== this.speaking) {
       this.speaking = nowSpeaking;
       this.cb.onSpeech?.(nowSpeaking);
     }
-    // echo guard: while the counsellor talks, frames that aren't the learner's voice go out as silence
-    if (out > 0.02 && !voiced && !this.speaking) {
+    // Noise gate: until a clear voice is detected, the model hears silence — so room noise, TV and the
+    // assistant's own echo never reach it. The few frames before speech are replayed so no syllable is lost.
+    if (!voiced && !this.speaking) {
+      this.preroll.push(pcm);
+      if (this.preroll.length > 8) this.preroll.shift();
       this.cb.onChunk(bytesToBase64(new Int16Array(pcm.byteLength / 2).buffer));
       return;
     }
+    if (this.preroll.length && out <= 0.02) for (const f of this.preroll) this.cb.onChunk(bytesToBase64(f));
+    this.preroll = [];
     this.cb.onChunk(bytesToBase64(pcm));
   }
 
@@ -216,6 +224,18 @@ export class Player {
     this.nextTime = 0;
     this.duck.gain.cancelScheduledValues(this.ctx.currentTime);
     this.duck.gain.value = 1;
+  }
+
+  /** Silence everything immediately (call closed). */
+  kill() {
+    this.flush();
+    try {
+      this.gain.gain.cancelScheduledValues(0);
+      this.gain.gain.value = 0;
+      this.gain.disconnect();
+    } catch {
+      // already gone
+    }
   }
 
   /** Lower the counsellor's voice while the learner starts talking over it. */

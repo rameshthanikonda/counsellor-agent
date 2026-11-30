@@ -360,92 +360,92 @@ body {
 /* Tap feedback without the grey flash on iOS/Android. */
 button, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 
-/* ───────────────────────── Live voice counsellor (Nova) ───────────────────────── */
+/* ───────────────────────── Live voice call (Nova) — professional call palette ───────────────────────── */
 .lv-stage {
-  background:
-    radial-gradient(60% 50% at 50% 38%, rgba(34, 211, 238, 0.10), transparent 70%),
-    radial-gradient(45% 40% at 18% 80%, rgba(139, 92, 246, 0.16), transparent 70%),
-    radial-gradient(45% 40% at 85% 15%, rgba(59, 130, 246, 0.14), transparent 70%),
-    linear-gradient(180deg, #050814 0%, #070b1c 45%, #03050d 100%);
+  background: #0a0a0a;
   color: #fff;
-  animation: lv-fade 0.35s ease-out;
+  animation: lv-fade 0.3s ease-out;
   overscroll-behavior: contain;
 }
-.lv-stage::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-image: linear-gradient(rgba(148, 163, 184, 0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(148, 163, 184, 0.045) 1px, transparent 1px);
-  background-size: 56px 56px;
-  mask-image: radial-gradient(70% 60% at 50% 45%, #000 20%, transparent 75%);
+.lv-tile {
+  background: radial-gradient(75% 70% at 50% 35%, #f4f4f5 0%, #dcdcdf 55%, #b4b4b9 100%);
+  box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  transition: box-shadow 0.25s ease;
 }
+.lv-tile[data-talking="1"] { box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.8), 0 0 0 3px #fafafa; }
+.lv-tile[data-listening="1"] { box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.8), 0 0 0 2px rgba(255, 255, 255, 0.28); }
+.lv-self { background: #27272a; box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08); }
+.lv-self[data-talking="1"] { box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.6), 0 0 0 2px #22c55e; }
+.lv-nametag { background: rgba(10, 10, 10, 0.6); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 .lv-glass {
-  background: linear-gradient(180deg, rgba(23, 30, 54, 0.72), rgba(10, 14, 30, 0.78));
-  border: 1px solid rgba(148, 197, 255, 0.14);
-  box-shadow: 0 20px 60px -20px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  background: rgba(24, 24, 27, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 20px 60px -20px rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   color: #fff;
 }
-.lv-chip { background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148, 197, 255, 0.14); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
-.lv-logo { background: conic-gradient(from 200deg, #22d3ee, #6366f1, #a855f7, #22d3ee); box-shadow: 0 0 24px rgba(56, 189, 248, 0.45); }
+.lv-chip { background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.08); }
+.lv-logo { background: #fafafa; color: #0a0a0a !important; }
 .lv-icon-btn {
   width: 2.5rem; height: 2.5rem; display: inline-grid; place-items: center; border-radius: 9999px; flex-shrink: 0;
-  color: rgba(255, 255, 255, 0.82); transition: background 0.15s, color 0.15s, transform 0.15s; cursor: pointer;
+  color: rgba(255, 255, 255, 0.8); transition: background 0.15s, color 0.15s, transform 0.15s; cursor: pointer;
 }
-.lv-icon-btn:hover { background: rgba(255, 255, 255, 0.09); color: #fff; }
+.lv-icon-btn:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
 .lv-icon-btn:active { transform: scale(0.94); }
-.lv-icon-btn[aria-pressed="true"] { background: rgba(56, 189, 248, 0.18); color: #fff; }
-.lv-icon-btn:focus-visible, .lv-round-btn:focus-visible, .lv-end-btn:focus-visible, .lv-start-btn:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
-.lv-primary { background: linear-gradient(135deg, #0ea5e9, #6366f1); color: #fff; }
-.lv-danger { background: #e11d48; color: #fff; }
-.lv-danger:hover { background: #f43f5e; }
-.lv-danger-soft { background: rgba(244, 63, 94, 0.2) !important; color: #fecdd3 !important; }
+.lv-icon-btn[aria-pressed="true"] { background: rgba(255, 255, 255, 0.14); color: #fff; }
+.lv-icon-btn:focus-visible, .lv-round-btn:focus-visible, .lv-end-btn:focus-visible, .lv-start-btn:focus-visible { outline: 2px solid #fafafa; outline-offset: 2px; }
+.lv-primary { background: #16a34a; color: #fff; }
+.lv-danger { background: #dc2626; color: #fff; }
+.lv-danger:hover { background: #ef4444; }
+.lv-danger-soft { background: rgba(239, 68, 68, 0.18) !important; color: #fecaca !important; }
 .lv-round-btn {
-  width: 3.5rem; height: 3.5rem; border-radius: 9999px; display: grid; place-items: center; cursor: pointer;
-  background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.12); color: #fff; transition: background 0.15s, transform 0.15s;
+  width: 3.4rem; height: 3.4rem; border-radius: 9999px; display: grid; place-items: center; cursor: pointer;
+  background: rgba(255, 255, 255, 0.1); color: #fff; transition: background 0.15s, transform 0.15s;
 }
-.lv-round-btn:hover { background: rgba(255, 255, 255, 0.14); }
+.lv-round-btn:hover { background: rgba(255, 255, 255, 0.16); }
 .lv-round-btn:active { transform: scale(0.95); }
-.lv-mic-ring { background: radial-gradient(circle, rgba(34, 211, 238, 0.35), rgba(34, 211, 238, 0) 70%); transition: transform 0.08s linear; }
+.lv-round-btn[aria-pressed="true"] { background: #f1f5f9; color: #0f172a; }
+.lv-mic-ring { background: radial-gradient(circle, rgba(34, 197, 94, 0.35), rgba(34, 197, 94, 0) 70%); transition: transform 0.08s linear; }
 .lv-end-btn {
-  height: 3.5rem; padding: 0 1.4rem; border-radius: 9999px; display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer;
-  background: linear-gradient(135deg, #e11d48, #be123c); color: #fff; font-weight: 600; font-size: 0.95rem;
-  box-shadow: 0 10px 30px -10px rgba(225, 29, 72, 0.7); transition: transform 0.15s, filter 0.15s;
+  height: 3.4rem; padding: 0 1.4rem; border-radius: 9999px; display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer;
+  background: #dc2626; color: #fff; font-weight: 600; font-size: 0.95rem; transition: transform 0.15s, background 0.15s;
 }
-.lv-end-btn:hover { filter: brightness(1.1); }
+.lv-end-btn:hover { background: #ef4444; }
 .lv-end-btn:active { transform: scale(0.97); }
 .lv-start-btn {
-  height: 3.5rem; padding: 0 1.6rem; border-radius: 9999px; display: inline-flex; align-items: center; gap: 0.6rem; cursor: pointer;
-  background: linear-gradient(135deg, #06b6d4, #3b82f6 55%, #8b5cf6); color: #fff; font-weight: 600; font-size: 0.95rem;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12) inset, 0 12px 40px -12px rgba(59, 130, 246, 0.9); transition: transform 0.15s, filter 0.15s;
+  height: 3.4rem; padding: 0 1.6rem; border-radius: 9999px; display: inline-flex; align-items: center; gap: 0.6rem; cursor: pointer;
+  background: #16a34a; color: #fff; font-weight: 600; font-size: 0.95rem; transition: transform 0.15s, background 0.15s;
 }
-.lv-start-btn:hover { filter: brightness(1.12); }
+.lv-start-btn:hover { background: #22c55e; }
 .lv-start-btn:active { transform: scale(0.97); }
+.lv-seg { display: inline-flex; padding: 3px; border-radius: 9999px; background: rgba(255, 255, 255, 0.07); }
+.lv-seg button { padding: 0.35rem 0.8rem; border-radius: 9999px; font-size: 12px; color: rgba(255, 255, 255, 0.7); cursor: pointer; }
+.lv-seg button[aria-checked="true"] { background: #f1f5f9; color: #0f172a; font-weight: 600; }
 .lv-input {
-  background: rgba(2, 6, 23, 0.6); border: 1px solid rgba(148, 197, 255, 0.18); border-radius: 0.8rem; padding: 0.6rem 0.75rem;
+  background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 0.8rem; padding: 0.6rem 0.75rem;
   color: #fff; font-size: 16px; outline: none;
 }
-.lv-input:focus { border-color: #7dd3fc; }
-.lv-input option { background: #0b1020; }
-.lv-range { accent-color: #38bdf8; height: 1.25rem; }
-.lv-state-dot { width: 0.5rem; height: 0.5rem; border-radius: 9999px; background: #60a5fa; box-shadow: 0 0 10px currentColor; }
-.lv-listening { background: #22d3ee; color: #22d3ee; animation: lv-pulse 1.4s ease-in-out infinite; }
-.lv-speaking { background: #7dd3fc; color: #7dd3fc; animation: lv-pulse 0.7s ease-in-out infinite; }
-.lv-processing, .lv-connecting, .lv-reconnecting { background: #a78bfa; color: #a78bfa; animation: lv-pulse 0.9s ease-in-out infinite; }
-.lv-interrupted { background: #f0abfc; color: #f0abfc; }
-.lv-error { background: #f59e0b; color: #f59e0b; }
-.lv-ended, .lv-idle { background: #64748b; color: #64748b; }
+.lv-input:focus { border-color: #a1a1aa; }
+.lv-input option { background: #18181b; }
+.lv-range { accent-color: #fafafa; height: 1.25rem; }
+.lv-state-dot { width: 0.5rem; height: 0.5rem; border-radius: 9999px; background: #94a3b8; }
+.lv-listening { background: #22c55e; animation: lv-pulse 1.4s ease-in-out infinite; }
+.lv-speaking { background: #fafafa; animation: lv-pulse 0.8s ease-in-out infinite; }
+.lv-processing, .lv-connecting, .lv-reconnecting { background: #f59e0b; animation: lv-pulse 0.9s ease-in-out infinite; }
+.lv-interrupted { background: #d4d4d8; }
+.lv-error { background: #ef4444; }
+.lv-ended, .lv-idle { background: #64748b; }
+.lv-bar { width: 3px; border-radius: 2px; background: #22c55e; transition: height 0.08s linear; }
 .lv-mini-enter { animation: lv-pop 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
-.lv-mini-avatar { background: radial-gradient(circle at 50% 40%, #13203f, #050814); box-shadow: inset 0 0 0 1px rgba(125, 211, 252, 0.25); }
+.lv-mini-avatar { background: radial-gradient(circle at 50% 35%, #f4f4f5, #b4b4b9); }
 @keyframes lv-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes lv-pop { from { opacity: 0; transform: translateY(12px) scale(0.96); } to { opacity: 1; transform: none; } }
-@keyframes lv-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.55; transform: scale(0.8); } }
+@keyframes lv-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 @media (max-width: 640px) {
-  .lv-glass { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(10, 14, 30, 0.94); }
+  .lv-glass { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(24, 24, 27, 0.98); }
 }
 @media (prefers-reduced-motion: reduce) {
   .lv-stage, .lv-mini-enter, .lv-listening, .lv-speaking, .lv-processing { animation: none; }
 }
-.lv-caption { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9), 0 0 18px rgba(2, 6, 23, 0.95); }
+.lv-caption { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }

@@ -7,13 +7,15 @@ import type { Visemes } from "@/lib/live/lipsync";
 import type { LiveState } from "@/lib/live/session";
 
 /**
- * Nova — a real-time 3D humanoid robot built procedurally in Three.js (no external model download, so it loads
- * instantly and works offline).
+ * Nova — a real-time 3D human presenter (female or male, following the chosen voice) built procedurally in
+ * Three.js: no external model download, so it loads instantly and works offline. Framed head-and-shoulders like
+ * a video call.
  *
  * Face rig: eyeballs with shader irises (pupils dilate while listening), cornea highlights, upper/lower eyelids
  * (blinks, squints), brows (raise / furrow / inner-raise), jaw-open and smile blendshapes on the head mesh, and fully parametric lips rebuilt every
  * frame from viseme weights (jaw, rounding, spread, closure, f/s) — teeth and tongue show through the opening via a
- * stencil mask. Body: breathing, head motion per state, chest core and ear lights in the state colour.
+ * stencil mask. Body: hair, ears, neck, business clothes (blazer, shirt, tie for the male look), breathing and
+ * head motion per state.
  */
 
 export interface AvatarDrive {
@@ -27,16 +29,12 @@ export interface AvatarDrive {
   emotion: () => { happy: number; concern: number; curious: number };
 }
 
-const STATE_COLOR: Record<LiveState, string> = {
-  idle: "#60a5fa",
-  connecting: "#818cf8",
-  listening: "#22d3ee",
-  processing: "#a78bfa",
-  speaking: "#7dd3fc",
-  interrupted: "#f0abfc",
-  reconnecting: "#a78bfa",
-  error: "#f59e0b",
-  ended: "#64748b",
+export type AvatarGender = "female" | "male";
+
+/** Look per gender: skin, hair, lips, clothes, head shape. */
+const LOOK = {
+  female: { skin: "#c98f6d", hair: "#1c130e", lip: "#b05a63", suit: "#2e2e34", shirt: "#f5f5f4", tie: null as string | null, jawTaper: 0.15, head: [0.82, 1.02, 0.93], shoulders: 1.38 },
+  male: { skin: "#b67c5b", hair: "#15100c", lip: "#9c6559", suit: "#26262b", shirt: "#f5f5f4", tie: "#5a1d27" as string | null, jawTaper: 0.05, head: [0.86, 1.02, 0.95], shoulders: 1.6 },
 };
 
 const LIP_SEG = 44;
@@ -128,8 +126,8 @@ const IRIS_R = 0.062;
 function irisMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: {
-      uA: { value: new THREE.Color("#38bdf8") },
-      uB: { value: new THREE.Color("#1e3a8a") },
+      uA: { value: new THREE.Color("#7a4a28") },
+      uB: { value: new THREE.Color("#2a160a") },
       uPupil: { value: 0.34 },
       uGlow: { value: 0.4 },
     },
@@ -158,22 +156,20 @@ function irisMaterial() {
   });
 }
 
-function glowMaterial(color: string) {
-  return new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    uniforms: { uColor: { value: new THREE.Color(color) }, uI: { value: 0.5 } },
-    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-    fragmentShader: `uniform vec3 uColor; uniform float uI; varying vec2 vUv;
-      void main(){ float d = length(vUv - 0.5) * 2.0; float g = pow(max(0.0, 1.0 - d), 2.4) * uI; gl_FragColor = vec4(uColor * g, g); }`,
-  });
-}
-
 const smooth = (cur: number, tgt: number, rate: number, dt: number) => cur + (tgt - cur) * (1 - Math.exp(-rate * dt));
 const wave = (t: number, a: number, b: number, c: number) => Math.sin(t * a) * 0.5 + Math.sin(t * b + 1.3) * 0.3 + Math.sin(t * c + 2.1) * 0.2;
 
-export default function Avatar3D({ drive, compact = false, className = "" }: { drive: React.RefObject<AvatarDrive>; compact?: boolean; className?: string }) {
+export default function Avatar3D({
+  drive,
+  compact = false,
+  gender = "female",
+  className = "",
+}: {
+  drive: React.RefObject<AvatarDrive>;
+  compact?: boolean;
+  gender?: AvatarGender;
+  className?: string;
+}) {
   const hostRef = useRef<HTMLDivElement>(null);
   const compactRef = useRef(compact);
   useEffect(() => {
@@ -209,93 +205,143 @@ export default function Avatar3D({ drive, compact = false, className = "" }: { d
 
     const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 100);
 
-    // ---------- lights ----------
-    scene.add(new THREE.HemisphereLight(0x9db4ff, 0x0b1020, 0.5));
-    const key = new THREE.DirectionalLight(0xe6eeff, 2.4);
-    key.position.set(2.4, 3, 4.5);
+    const L = LOOK[gender];
+    const male = gender === "male";
+
+    // ---------- lights: soft studio, like a well-lit video call ----------
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x3f3f46, 0.65));
+    const key = new THREE.DirectionalLight(0xfff1e4, 2.3);
+    key.position.set(2.2, 2.8, 4.8);
     scene.add(key);
-    const fill = new THREE.DirectionalLight(0x7aa2ff, 0.55);
-    fill.position.set(-3.5, 0.5, 2.5);
+    const fill = new THREE.DirectionalLight(0xf2f2f2, 0.85);
+    fill.position.set(-3.5, 0.6, 3);
     scene.add(fill);
-    const rimA = new THREE.DirectionalLight(0x22d3ee, 2.6);
-    rimA.position.set(-3, 2.2, -3);
-    scene.add(rimA);
-    const rimB = new THREE.DirectionalLight(0x8b5cf6, 2.6);
-    rimB.position.set(3, 2.2, -3);
-    scene.add(rimB);
+    const rim = new THREE.DirectionalLight(0xffffff, 1.4);
+    rim.position.set(0.5, 3, -3.5);
+    scene.add(rim);
 
     // ---------- materials ----------
-    const skin = new THREE.MeshPhysicalMaterial({ color: "#e4e9f2", roughness: 0.34, metalness: 0.08, clearcoat: 0.85, clearcoatRoughness: 0.22, sheen: 0.35, sheenColor: new THREE.Color("#a5d8ff") });
-    const graphite = new THREE.MeshPhysicalMaterial({ color: "#1a2030", roughness: 0.38, metalness: 0.7, clearcoat: 0.5 });
-    const dark = new THREE.MeshStandardMaterial({ color: "#070a12", roughness: 0.6 });
-    const stateMat = new THREE.MeshStandardMaterial({ color: "#0b1220", emissive: new THREE.Color("#22d3ee"), emissiveIntensity: 2.2, roughness: 0.3 });
-    const browMat = new THREE.MeshPhysicalMaterial({ color: "#2a3142", roughness: 0.45, metalness: 0.3, clearcoat: 0.6, side: THREE.DoubleSide });
-    const lipMat = new THREE.MeshPhysicalMaterial({ color: "#b9808b", roughness: 0.42, metalness: 0.02, clearcoat: 0.55, clearcoatRoughness: 0.25, side: THREE.DoubleSide });
-    const scleraMat = new THREE.MeshPhysicalMaterial({ color: "#f3f5fa", roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.05 });
-    const corneaMat = new THREE.MeshPhysicalMaterial({ color: "#ffffff", roughness: 0.02, metalness: 0, transparent: true, opacity: 0.18, clearcoat: 1, depthWrite: false });
+    const skin = new THREE.MeshPhysicalMaterial({ color: L.skin, roughness: 0.6, metalness: 0, sheen: 0.45, sheenRoughness: 0.55, sheenColor: new THREE.Color("#ff9a7a"), clearcoat: 0.06, clearcoatRoughness: 0.6 });
+    const hairMat = new THREE.MeshPhysicalMaterial({ color: L.hair, roughness: 0.72, metalness: 0, sheen: 0.7, sheenRoughness: 0.35, sheenColor: new THREE.Color("#6b4a35") });
+    const suitMat = new THREE.MeshStandardMaterial({ color: L.suit, roughness: 0.86 });
+    const lapelMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(L.suit).multiplyScalar(1.12), roughness: 0.8 });
+    const shirtMat = new THREE.MeshStandardMaterial({ color: L.shirt, roughness: 0.7 });
+    const dark = new THREE.MeshStandardMaterial({ color: new THREE.Color(L.skin).multiplyScalar(0.55), roughness: 0.8 });
+    const browMat = new THREE.MeshStandardMaterial({ color: L.hair, roughness: 0.85, side: THREE.DoubleSide });
+    const lipMat = new THREE.MeshPhysicalMaterial({ color: L.lip, roughness: 0.45, metalness: 0, clearcoat: 0.35, clearcoatRoughness: 0.35, side: THREE.DoubleSide });
+    const scleraMat = new THREE.MeshPhysicalMaterial({ color: "#f1ede8", roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.05 });
+    const corneaMat = new THREE.MeshPhysicalMaterial({ color: "#ffffff", roughness: 0.02, metalness: 0, transparent: true, opacity: 0.16, clearcoat: 1, depthWrite: false });
     const lidMat = skin.clone();
     lidMat.side = THREE.DoubleSide;
-    const lashMat = new THREE.MeshStandardMaterial({ color: "#151a26", roughness: 0.7 });
+    const lashMat = new THREE.MeshStandardMaterial({ color: "#0d0907", roughness: 0.7 });
 
-    // ---------- body ----------
+    // ---------- body: shoulders in a blazer, shirt, (tie) ----------
     const root = new THREE.Group();
     scene.add(root);
     const torso = new THREE.Group();
-    torso.position.y = -2.25;
+    torso.position.y = -1.9;
     root.add(torso);
-    const shoulders = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 32), graphite);
-    shoulders.scale.set(1.6, 0.72, 0.78);
+    const TS = new THREE.Vector3(L.shoulders * 1.08, 0.62, 0.74);
+    const shoulders = new THREE.Mesh(new THREE.SphereGeometry(1, 72, 40), suitMat);
+    shoulders.scale.copy(TS);
     torso.add(shoulders);
-    const chest = new THREE.Mesh(new THREE.SphereGeometry(1.01, 64, 32, Math.PI / 2 - 0.9, 1.8, 0.35, 1.0), skin);
-    chest.scale.set(1.6, 0.72, 0.78);
-    torso.add(chest);
-    const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.022, 16, 64), stateMat);
-    coreRing.position.set(0, 0.22, 0.74);
-    coreRing.rotation.x = -0.25;
-    torso.add(coreRing);
-    const core = new THREE.Mesh(new THREE.SphereGeometry(0.085, 32, 16), stateMat);
-    core.position.set(0, 0.22, 0.72);
-    torso.add(core);
-    const coreLight = new THREE.PointLight(0x22d3ee, 1.2, 3, 2);
-    coreLight.position.set(0, 0.3, 1.2);
-    torso.add(coreLight);
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.012, 8, 96), stateMat);
-    collar.rotation.x = Math.PI / 2;
-    collar.position.y = 0.62;
-    torso.add(collar);
-
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.38, 0.9, 40), graphite);
-    neck.position.y = -1.32;
-    root.add(neck);
-    for (let i = 0; i < 3; i++) {
-      const r = new THREE.Mesh(new THREE.TorusGeometry(0.315 + i * 0.022, 0.012, 8, 64), i === 1 ? stateMat : graphite);
-      r.rotation.x = Math.PI / 2;
-      r.position.y = -1.08 - i * 0.2;
-      root.add(r);
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(TS.x * 0.97, TS.x * 0.9, 2.4, 64, 1, true), suitMat);
+    body.scale.z = TS.z / TS.x;
+    body.position.y = -1.2;
+    torso.add(body);
+    shoulders.updateMatrixWorld(true);
+    // the shirt shows in a V between the lapels
+    root.updateMatrixWorld(true);
+    const tRay = new THREE.Raycaster();
+    const onChest = (x: number, y: number) => {
+      tRay.set(new THREE.Vector3(x, torso.position.y + y, 6), new THREE.Vector3(0, 0, -1));
+      const hit = tRay.intersectObject(shoulders, false)[0];
+      const n = hit?.face ? hit.face.normal.clone().transformDirection(shoulders.matrixWorld) : new THREE.Vector3(0, 0, 1);
+      return { z: hit ? hit.point.z : 0.6, n };
+    };
+    {
+      const v = new THREE.Shape();
+      v.moveTo(-0.3, 0.42);
+      v.lineTo(0.3, 0.42);
+      v.lineTo(0, -0.42);
+      v.closePath();
+      const sc = onChest(0, 0.3);
+      const shirt = new THREE.Mesh(new THREE.ShapeGeometry(v), shirtMat);
+      shirt.position.set(0, 0.3, sc.z + 0.004);
+      shirt.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), sc.n);
+      torso.add(shirt);
     }
+    for (const s of [-1, 1]) {
+      const c = onChest(s * 0.19, 0.12);
+      const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.95, 0.035), lapelMat);
+      lapel.position.set(s * 0.19, 0.12, c.z + 0.012);
+      lapel.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), c.n);
+      lapel.rotateZ(-s * 0.38);
+      torso.add(lapel);
+      // shirt collar points
+      const cc = onChest(s * 0.12, 0.6);
+      const collar = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.2, 0.025), shirtMat);
+      collar.position.set(s * 0.12, 0.6, cc.z + 0.02);
+      collar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), cc.n);
+      collar.rotateZ(-s * 0.7);
+      torso.add(collar);
+    }
+    if (L.tie) {
+      const tieMat = new THREE.MeshStandardMaterial({ color: L.tie, roughness: 0.55 });
+      const knotC = onChest(0, 0.6);
+      const knot = new THREE.Mesh(new THREE.SphereGeometry(0.06, 20, 12), tieMat);
+      knot.scale.set(1, 0.9, 0.6);
+      knot.position.set(0, 0.6, knotC.z + 0.03);
+      torso.add(knot);
+      const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.085, 0.75, 4, 1), tieMat);
+      blade.scale.z = 0.25;
+      const bc = onChest(0, 0.18);
+      blade.position.set(0, 0.18, bc.z + 0.03);
+      blade.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 0).applyAxisAngle(new THREE.Vector3(1, 0, 0), -Math.atan2(bc.n.y, bc.n.z)));
+      blade.rotateY(Math.PI / 4);
+      torso.add(blade);
+    } else {
+      // a fine necklace on the blouse
+      const nc = onChest(0, 0.5);
+      const chain = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.006, 6, 64, Math.PI), new THREE.MeshStandardMaterial({ color: "#d8c08a", metalness: 0.9, roughness: 0.25 }));
+      chain.rotation.set(-0.5, 0, Math.PI);
+      chain.position.set(0, 0.66, nc.z - 0.03);
+      torso.add(chain);
+    }
+
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(male ? 0.31 : 0.26, male ? 0.36 : 0.3, 0.95, 40), skin);
+    neck.position.y = -1.05;
+    root.add(neck);
+    const trap = new THREE.Mesh(new THREE.CylinderGeometry(male ? 0.4 : 0.34, L.shoulders * 0.95, 0.55, 48, 1, true), suitMat);
+    trap.scale.z = 0.62;
+    trap.position.y = -1.5;
+    root.add(trap);
 
     // ---------- head ----------
     const head = new THREE.Group();
     root.add(head);
     // A sculpted head: wider cranium, tapering cheeks and a narrower chin, slightly flattened face.
-    const SK = new THREE.Vector3(0.84, 1.04, 0.94);
+    const SK = new THREE.Vector3(L.head[0], L.head[1], L.head[2]);
     const headGeo = new THREE.SphereGeometry(1, 128, 96);
-    {
-      const p = headGeo.attributes.position;
-      const ss = (e0: number, e1: number, x: number) => {
-        const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
-        return t * t * (3 - 2 * t);
-      };
+    const ss = (e0: number, e1: number, x: number) => {
+      const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+    const sculpt = (p: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) => {
       for (let i = 0; i < p.count; i++) {
         let x = p.getX(i);
         const y = p.getY(i);
         let z = p.getZ(i);
         const low = ss(0.05, -1, y); // 0 above the cheekbones → 1 at the chin
-        x *= 1 - 0.2 * Math.pow(low, 1.3) + 0.03 * ss(0.1, 0.7, y);
+        x *= 1 - L.jawTaper * Math.pow(low, 1.3) + 0.03 * ss(0.1, 0.7, y);
         if (z > 0) z *= 1 - 0.07 * ss(0.2, 0.9, z) * (1 - low * 0.5);
         if (z > 0) z *= 1 + 0.05 * low * ss(0.3, 0.9, z); // chin comes forward a little
         p.setXYZ(i, x, y, z);
       }
+    };
+    {
+      const p = headGeo.attributes.position;
+      sculpt(p);
       // Blendshapes: 0 = jaw open (lower face drops), 1 = smile (cheeks lift)
       const jaw = new Float32Array(p.count * 3);
       const smileT = new Float32Array(p.count * 3);
@@ -331,34 +377,77 @@ export default function Avatar3D({ drive, compact = false, className = "" }: { d
     };
     const faceTo = (o: THREE.Object3D, n: THREE.Vector3, k = 1) => o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1).lerp(n, k).normalize());
 
-    const accentMat = stateMat.clone();
-    // side panels with light seams
+    // ears
     for (const s of [-1, 1]) {
-      const seam = new THREE.Mesh(new THREE.TorusGeometry(0.39, 0.008, 8, 128), accentMat);
-      seam.rotation.y = Math.PI / 2;
-      seam.position.set(s * 0.8, 0.02, -0.05);
-      head.add(seam);
-      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.3, 0.14, 48), graphite);
-      pod.rotation.z = Math.PI / 2;
-      pod.position.set(s * 0.84, 0.02, -0.05);
-      head.add(pod);
-      const podRing = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.02, 12, 64), stateMat);
-      podRing.rotation.y = Math.PI / 2;
-      podRing.position.set(s * 0.915, 0.02, -0.05);
-      head.add(podRing);
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), skin);
+      ear.scale.set(0.06, 0.17, 0.11);
+      ear.position.set(s * SK.x * 0.97, 0.0, -0.06);
+      ear.rotation.y = s * 0.35;
+      head.add(ear);
     }
-    // crown light strip (over the top, behind the hairline)
-    const crown = new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.007, 6, 160, Math.PI * 0.5), accentMat);
-    crown.rotation.set(0, Math.PI / 2, Math.PI / 2 - Math.PI * 0.12);
-    crown.scale.set(SK.x * 1.004, SK.y * 1.004, SK.z * 1.004);
-    head.add(crown);
 
-    // nose
-    const noseS = surf(0, -0.12);
-    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.07, 32, 16), skin);
-    nose.scale.set(0.55, 1.25, 0.62);
-    nose.position.set(0, -0.12, noseS.z - 0.012);
-    head.add(nose);
+    // hair: a shell over the sculpted skull, thick where the hair grows and tucked inside elsewhere
+    {
+      const hg = new THREE.SphereGeometry(1, 128, 96);
+      const p = hg.attributes.position;
+      sculpt(p);
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i);
+        const y = p.getY(i);
+        const z = p.getZ(i);
+        const ax = Math.abs(x);
+        // hairline height: high over the forehead, lower at the sides and back
+        const front = ss(-0.35, 0.75, z);
+        let line = male
+          ? -0.45 + front * 1.05 + ss(0.5, 0.9, ax) * 0.2 * (1 - front) + front * 0.1 * ss(0.15, 0.42, ax) * (1 - ss(0.5, 0.8, ax))
+          : -1.1 + front * (1.8 - 0.55 * ss(0.12, 0.62, ax));
+        if (!male) line -= ss(0.45, 0.95, ax) * 0.7 * (1 - ss(0.55, 0.9, z)); // falls over the ears
+        if (!male && z > 0.5) line -= 0.04 * Math.max(0, -x); // soft side sweep
+        const k = ss(line - 0.05, line + 0.05, y);
+        const thick = male ? 1.022 + 0.03 * ss(0.45, 1, y) : 1.045 + 0.05 * ss(0.2, 1, y) + 0.02 * ss(0.3, 0.9, ax);
+        const f = 0.93 + (thick - 0.93) * k;
+        p.setXYZ(i, x * f, y * f, z * f);
+      }
+      hg.computeVertexNormals();
+      const hair = new THREE.Mesh(hg, hairMat);
+      hair.scale.copy(SK);
+      head.add(hair);
+      if (!male) {
+        // long hair: volume behind the head down to the shoulders, and two locks framing the face
+        const back = new THREE.Mesh(new THREE.CapsuleGeometry(0.74, 1.1, 12, 32), hairMat);
+        back.scale.set(1.15, 1, 0.55);
+        back.position.set(0, -0.8, -0.38);
+        head.add(back);
+        for (const s of [-1, 1]) {
+          const lock = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.95, 10, 24), hairMat);
+          lock.scale.set(1, 1, 0.7);
+          lock.position.set(s * 0.74, -0.66, -0.06);
+          lock.rotation.z = s * 0.08;
+          head.add(lock);
+        }
+      }
+    }
+
+    // nose: a smooth bridge into a rounded tip with soft nostril wings
+    {
+      const tipS = surf(0, -0.16);
+      const bridgeS = surf(0, 0.0);
+      const bridge = new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.2, 8, 16), skin);
+      bridge.scale.set(1, 1, 0.8);
+      bridge.position.set(0, -0.06, (bridgeS.z + tipS.z) / 2 - 0.01);
+      bridge.rotation.x = -0.32;
+      head.add(bridge);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.06, 24, 16), skin);
+      tip.scale.set(1.05, 0.85, 0.8);
+      tip.position.set(0, -0.165, tipS.z + 0.018);
+      head.add(tip);
+      for (const s of [-1, 1]) {
+        const ala = new THREE.Mesh(new THREE.SphereGeometry(0.04, 20, 12), skin);
+        ala.scale.set(1, 0.8, 0.8);
+        ala.position.set(s * 0.058, -0.185, tipS.z - 0.012);
+        head.add(ala);
+      }
+    }
 
     // eyes
     type Eye = { group: THREE.Group; ball: THREE.Group; upper: THREE.Group; lower: THREE.Group; iris: THREE.ShaderMaterial };
@@ -366,10 +455,11 @@ export default function Avatar3D({ drive, compact = false, className = "" }: { d
     for (const s of [-1, 1]) {
       const es = surf(s * 0.29, 0.12);
       const group = new THREE.Group();
-      group.position.set(s * 0.29, 0.12, es.z - 0.062);
+      group.position.set(s * 0.27, 0.12, es.z - 0.074);
+      group.scale.setScalar(0.9);
       head.add(group);
       const socket = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), dark);
-      socket.scale.set(0.158, 0.13, 0.03);
+      socket.scale.set(0.15, 0.115, 0.03);
       socket.position.set(0, 0, 0.05);
       faceTo(socket, es.n, 0.8);
       group.add(socket);
@@ -383,7 +473,7 @@ export default function Avatar3D({ drive, compact = false, className = "" }: { d
       const corneaGeo = new THREE.SphereGeometry(0.119, 48, 12, 0, Math.PI * 2, 0, 0.72);
       corneaGeo.rotateX(Math.PI / 2);
       ball.add(new THREE.Mesh(corneaGeo, corneaMat));
-      const catch1 = new THREE.Mesh(new THREE.CircleGeometry(0.011, 16), new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.9 }));
+      const catch1 = new THREE.Mesh(new THREE.CircleGeometry(0.011, 16), new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.75 }));
       catch1.position.set(-0.022, 0.026, 0.121);
       group.add(catch1);
       // eyelids: hemisphere shells rotating about the eye centre
@@ -391,7 +481,7 @@ export default function Avatar3D({ drive, compact = false, className = "" }: { d
         const g = new THREE.Group();
         const geo = new THREE.SphereGeometry(0.124, 48, 16, 0, Math.PI * 2, top ? 0 : Math.PI / 2, Math.PI / 2);
         g.add(new THREE.Mesh(geo, lidMat));
-        const lash = new THREE.Mesh(new THREE.TorusGeometry(0.1245, top ? 0.007 : 0.0035, 6, 48, Math.PI), lashMat);
+        const lash = new THREE.Mesh(new THREE.TorusGeometry(0.1245, top ? (male ? 0.006 : 0.011) : 0.003, 6, 48, Math.PI), lashMat);
         lash.rotation.x = Math.PI / 2;
         g.add(lash);
         group.add(g);
@@ -410,7 +500,7 @@ export default function Avatar3D({ drive, compact = false, className = "" }: { d
       g.rotation.y = Math.atan2(bs.n.x, bs.n.z);
       g.rotation.x = -Math.atan2(bs.n.y, bs.n.z) * 0.6;
       const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(-0.115, -0.012, 0), new THREE.Vector3(0, 0.028, 0.008), new THREE.Vector3(0.115, -0.004, 0));
-      const m = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.018, 10, false), browMat);
+      const m = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, male ? 0.024 : 0.015, 10, false), browMat);
       m.scale.x = s; // mirror so the inner end is towards the nose
       g.add(m);
       head.add(g);
@@ -472,33 +562,6 @@ export default function Avatar3D({ drive, compact = false, className = "" }: { d
     lowerTeeth.scale.set(0.9, 0.8, 1);
     mouth.add(upperTeeth, lowerTeeth);
 
-    // ---------- environment: aura, rings, particles ----------
-    const aura = new THREE.Mesh(new THREE.PlaneGeometry(7, 7), glowMaterial("#22d3ee"));
-    aura.position.set(0, -0.2, -2.2);
-    scene.add(aura);
-    const auraMat = aura.material as THREE.ShaderMaterial;
-    const halo = new THREE.Mesh(new THREE.TorusGeometry(1.45, 0.006, 6, 200), new THREE.MeshBasicMaterial({ color: "#7dd3fc", transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending }));
-    halo.rotation.x = Math.PI / 2 - 0.12;
-    halo.position.y = -1.78;
-    scene.add(halo);
-    const halo2 = halo.clone();
-    halo2.material = (halo.material as THREE.MeshBasicMaterial).clone();
-    halo2.scale.setScalar(1.25);
-    halo2.position.y = -1.86;
-    scene.add(halo2);
-    const pCount = mobile ? 180 : 360;
-    const pPos = new Float32Array(pCount * 3);
-    for (let i = 0; i < pCount; i++) {
-      const r = 2.8 + Math.random() * 3.5;
-      const th = Math.random() * Math.PI * 2;
-      const y = (Math.random() - 0.5) * 6;
-      pPos.set([Math.cos(th) * r, y, Math.sin(th) * r - 1.5], i * 3);
-    }
-    const pGeo = new THREE.BufferGeometry();
-    pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3));
-    const particles = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: "#93c5fd", size: 0.028, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }));
-    scene.add(particles);
-
     // ---------- sizing ----------
     let w = 0;
     let h = 0;
@@ -526,11 +589,9 @@ export default function Avatar3D({ drive, compact = false, className = "" }: { d
       yaw: 0, pitch: 0, roll: 0, gazeX: 0, gazeY: 0, sacX: 0, sacY: 0, nextSac: 0,
       blink: 0, nextBlink: 1.5, blinkT: -1, doubleBlink: false,
       jaw: 0, round: 0, wide: 0, closed: 0, fric: 0, smile: 0.15, browUp: 0, browIn: 0, browFurrow: 0, lowerLid: 0,
-      pupil: 0.34, glow: 0.4, aura: 0.45, nod: 0, lastEnergy: 0, interruptT: 0, camZ: 7, camY: -0.5, lookY: -0.55,
-      color: new THREE.Color(STATE_COLOR.idle),
+      pupil: 0.34, glow: 0.05, nod: 0, lastEnergy: 0, interruptT: 0, camZ: 7, camY: -0.5, lookY: -0.55,
     };
     let prevState: LiveState = "idle";
-    const tmpColor = new THREE.Color();
     const clock = new THREE.Clock();
     let raf = 0;
     let visible = true;
@@ -556,26 +617,7 @@ export default function Avatar3D({ drive, compact = false, className = "" }: { d
       const vis = d?.visemes() || { jaw: 0, round: 0, wide: 0, closed: 0, fric: 0, energy: 0 };
       const speaking = st === "speaking";
       const emo = d?.emotion() || { happy: 0, concern: 0, curious: 0 };
-      const mic = d?.micLevel() || 0;
       const userTalking = d?.userSpeaking() || false;
-
-      // colour of lights by state
-      tmpColor.set(STATE_COLOR[st]);
-      a.color.lerp(tmpColor, 1 - Math.exp(-dt * 4));
-      stateMat.emissive.copy(a.color);
-      coreLight.color.copy(a.color);
-      auraMat.uniforms.uColor.value.copy(a.color);
-      (halo.material as THREE.MeshBasicMaterial).color.copy(a.color);
-      (halo2.material as THREE.MeshBasicMaterial).color.copy(a.color);
-      accentMat.emissive.copy(a.color);
-      const pulse =
-        st === "speaking" ? 1.6 + vis.energy * 2.6 : st === "listening" ? 1.6 + mic * 4 : st === "processing" || st === "reconnecting" || st === "connecting" ? 1.6 + Math.sin(t * 5) * 0.9 : st === "error" ? 1.2 + Math.sin(t * 2) * 0.4 : 1.4 + Math.sin(t * 1.4) * 0.3;
-      stateMat.emissiveIntensity = pulse;
-      accentMat.emissiveIntensity = pulse * 0.45;
-      coreLight.intensity = 0.6 + pulse * 0.35;
-      a.aura = smooth(a.aura, st === "speaking" ? 0.55 + vis.energy * 0.5 : st === "listening" ? 0.5 + mic * 0.8 : st === "ended" ? 0.15 : 0.42, 6, dt);
-      auraMat.uniforms.uI.value = a.aura;
-      core.scale.setScalar(1 + (speaking ? vis.energy * 0.25 : mic * 0.3));
 
       // ----- head motion targets -----
       let yawT = wave(t, 0.31, 0.17, 0.53) * 0.07;
@@ -629,7 +671,7 @@ export default function Avatar3D({ drive, compact = false, className = "" }: { d
       a.gazeY = smooth(a.gazeY, gy + a.sacY, 22, dt);
       for (const e of eyes) e.ball.rotation.set(-a.gazeY * 0.9, a.gazeX * 0.9, 0);
       a.pupil = smooth(a.pupil, st === "listening" ? 0.4 : speaking ? 0.33 : st === "processing" ? 0.3 : st === "error" ? 0.27 : 0.35, 2, dt);
-      a.glow = smooth(a.glow, speaking ? 0.45 + vis.energy * 0.6 : st === "listening" ? 0.55 : 0.35, 6, dt);
+      a.glow = 0.05;
       for (const e of eyes) {
         e.iris.uniforms.uPupil.value = a.pupil;
         e.iris.uniforms.uGlow.value = a.glow;
@@ -667,9 +709,9 @@ export default function Avatar3D({ drive, compact = false, className = "" }: { d
         const e = eyes[i];
         const s = i === 0 ? -1 : 1;
         // upper lid: -1.25 rad = wide open, +0.3 = shut. It follows vertical gaze a little.
-        const upOpen = -1.05 - a.browUp * 0.18 + a.browFurrow * 0.22 + a.gazeY * -0.3;
+        const upOpen = -1.2 - a.browUp * 0.18 + a.browFurrow * 0.22 + a.gazeY * -0.3;
         e.upper.rotation.x = upOpen * lidOpen + 0.32 * (1 - lidOpen);
-        e.lower.rotation.x = (1.15 - a.lowerLid * 0.55 + a.gazeY * 0.15) * lidOpen + -0.05 * (1 - lidOpen);
+        e.lower.rotation.x = (1.25 - a.lowerLid * 0.55 + a.gazeY * 0.15) * lidOpen + -0.05 * (1 - lidOpen);
         const b = brows[i];
         b.position.y = browBase[i].y + a.browUp * 0.045 - a.browFurrow * 0.025 + Math.max(0, 1 - lidOpen) * -0.01;
         b.position.x = s * (0.29 - a.browFurrow * 0.02);
@@ -688,8 +730,8 @@ export default function Avatar3D({ drive, compact = false, className = "" }: { d
       const smileK = a.smile * (1 - a.round);
       const shape: MouthShape = {
         halfW: 0.175 * (1 + a.wide * 0.16 - a.round * 0.34 + smileK * 0.1 - open * 0.05),
-        upperTh: 0.0165 * (1 - a.closed * 0.25),
-        lowerTh: 0.0205 * (1 - a.closed * 0.25) * (1 - a.fric * 0.2),
+        upperTh: 0.021 * (1 - a.closed * 0.25),
+        lowerTh: 0.026 * (1 - a.closed * 0.25) * (1 - a.fric * 0.2),
         upperY: (u) => 0.011 * (1 - u * u) - 0.006 * Math.exp(-(u * u) / 0.012) + smileK * 0.032 * u * u + open * 0.022 + a.fric * 0.004,
         lowerY: (u) => {
           const gap = 0.004 + open * 0.17 * Math.pow(1 - u * u, 0.75) + a.round * open * 0.02;
@@ -710,24 +752,19 @@ export default function Avatar3D({ drive, compact = false, className = "" }: { d
       skull.morphTargetInfluences![0] = open;
       skull.morphTargetInfluences![1] = Math.max(0, a.smile - 0.15) * 1.2;
 
-      // ----- environment -----
-      particles.rotation.y = t * 0.02;
-      halo.rotation.z = t * 0.15;
-      halo2.rotation.z = -t * 0.1;
-      (halo.material as THREE.MeshBasicMaterial).opacity = 0.25 + a.aura * 0.4;
-      (halo2.material as THREE.MeshBasicMaterial).opacity = 0.12 + a.aura * 0.25;
-
-      // ----- camera framing -----
+      // ----- camera framing: head and shoulders, like a video call -----
       const c = compactRef.current;
       const aspect = w / h;
-      const portrait = aspect < 0.8;
-      const needW = c ? 2.2 : portrait ? 3.3 : 2.7;
-      const fovH = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-      const zFull = Math.max(8.2, needW / (fovH * aspect));
-      a.camZ = smooth(a.camZ, c ? Math.max(4.6, needW / (fovH * Math.max(aspect, 0.01))) : zFull, 5, dt);
-      a.camY = smooth(a.camY, c ? 0.0 : portrait ? -0.9 : -0.3, 5, dt);
-      a.lookY = smooth(a.lookY, c ? -0.02 : portrait ? -1.1 : -0.42, 5, dt);
-      camera.position.set(pointer.x * (c ? 0 : 0.18), a.camY + pointer.y * (c ? 0 : 0.08), a.camZ);
+      const fovV = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      // visible span: compact = face only; full = hair to mid-chest
+      const spanH = c ? 2.75 : 4.5;
+      const spanW = c ? 2.4 : 3.9;
+      const zFit = Math.max(spanH / fovV, spanW / (fovV * Math.max(aspect, 0.01)));
+      const centre = c ? -0.05 : -0.72;
+      a.camZ = smooth(a.camZ, zFit, 5, dt);
+      a.camY = smooth(a.camY, centre + (c ? 0.05 : 0.22), 5, dt);
+      a.lookY = smooth(a.lookY, centre, 5, dt);
+      camera.position.set(pointer.x * (c ? 0 : 0.12), a.camY + pointer.y * (c ? 0 : 0.05), a.camZ);
       camera.lookAt(0, a.lookY, 0);
 
       if (debug) {
@@ -769,7 +806,7 @@ export default function Avatar3D({ drive, compact = false, className = "" }: { d
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [drive]);
+  }, [drive, gender]);
 
   return <div ref={hostRef} className={className} data-testid="avatar-3d" />;
 }

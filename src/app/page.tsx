@@ -1501,7 +1501,12 @@ export default function CareerCounsellorPage() {
   /** Carries out what the counsellor did with control_app (websites are opened from the link card / voice). */
   const runUiActions = (actions: UiAction[]) => {
     for (const a of actions.slice(0, 4)) {
-      if (a.action === "open_panel" && a.panel) runVoiceCommand({ type: "open", panel: a.panel }, "en");
+      if (a.action === "open_panel" && a.panel === "settings" && a.tab) {
+        setMobileSidebarOpen(false);
+        setSettingsTab(a.tab);
+        setActiveModal("settings");
+      } else if (a.action === "open_panel" && a.panel) runVoiceCommand({ type: "open", panel: a.panel }, "en");
+      else if (a.action === "close_panel") setActiveModal(null);
       else if (a.action === "theme" && a.theme) theme.setTheme(a.theme);
       else if (a.action === "sidebar") runVoiceCommand({ type: "sidebar", open: a.open !== false }, "en");
       else if (a.action === "scroll") runVoiceCommand({ type: "scroll", to: a.to === "top" ? "top" : "bottom" }, "en");

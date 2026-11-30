@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { LiveConversation, LiveState, ConnState } from "@/lib/live/session";
+import { LiveConversation, LiveState, ConnState, endAllLiveConversations } from "@/lib/live/session";
 import { LipSync, SILENT } from "@/lib/live/lipsync";
-import { DEFAULT_LIVE_VOICE, LIVE_VOICES, LiveTurn, LiveVoiceId, isLiveVoice } from "@/lib/live-voices";
+import { DEFAULT_LIVE_VOICE, DEFAULT_MALE_VOICE, LIVE_LANGS, LIVE_VOICES, LiveLang, LiveTurn, LiveVoiceId, isLiveLang, isLiveVoice, voiceGender } from "@/lib/live-voices";
 import type { AvatarDrive } from "./Avatar3D";
 import type { ScreenSnapshot } from "@/lib/screen-context";
 import type { UiAction } from "@/lib/types";
@@ -89,7 +89,10 @@ const I = {
   mic: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3",
   micOff: "M3 3l18 18M9 9v3a3 3 0 0 0 5.1 2.1M15 9.3V6a3 3 0 0 0-5.7-1.3M5 11a7 7 0 0 0 11.5 5.4M19 11a7 7 0 0 1-.6 2.8M12 18v3",
   phone: "M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z",
-  min: "M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7",
+  min: "M5 12h14",
+  globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18",
+  ext: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
+  term: "M4 17l6-5-6-5M12 19h8",
   max: "M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7",
   x: "M18 6L6 18M6 6l12 12",
   list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
@@ -99,6 +102,80 @@ const I = {
   trash: "M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6",
   play: "M5 3l14 9-14 9V3z",
 };
+
+const DESKTOP_TOOLS = new Set(["computer_open", "write_file", "read_file", "list_files", "open_in_vscode", "run_file", "run_command"]);
+
+function siteLabel(url: string) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "link";
+  }
+}
+/** Same URL rules as the desktop bridge, for the hosted site (browser tab). */
+function websiteUrl(target: string, search?: string): string {
+  const t = target.trim().toLowerCase();
+  const q = search ? encodeURIComponent(search.trim()) : "";
+  const known: Record<string, string> = {
+    youtube: "https://www.youtube.com", gmail: "https://mail.google.com", google: "https://www.google.com", maps: "https://maps.google.com", "google maps": "https://maps.google.com",
+    github: "https://github.com", linkedin: "https://www.linkedin.com", whatsapp: "https://web.whatsapp.com", instagram: "https://www.instagram.com", facebook: "https://www.facebook.com",
+    twitter: "https://x.com", x: "https://x.com", netflix: "https://www.netflix.com", amazon: "https://www.amazon.in", flipkart: "https://www.flipkart.com", wikipedia: "https://www.wikipedia.org",
+    spotify: "https://open.spotify.com", reddit: "https://www.reddit.com", chatgpt: "https://chatgpt.com", claude: "https://claude.ai", "stack overflow": "https://stackoverflow.com", leetcode: "https://leetcode.com",
+    "google drive": "https://drive.google.com", drive: "https://drive.google.com", "google docs": "https://docs.google.com", outlook: "https://outlook.live.com", "google meet": "https://meet.google.com",
+  };
+  if (q) {
+    if (/youtube/.test(t)) return `https://www.youtube.com/results?search_query=${q}`;
+    if (/amazon/.test(t)) return `https://www.amazon.in/s?k=${q}`;
+    if (/flipkart/.test(t)) return `https://www.flipkart.com/search?q=${q}`;
+    if (/maps/.test(t)) return `https://www.google.com/maps/search/${q}`;
+    if (/wikipedia/.test(t)) return `https://en.wikipedia.org/w/index.php?search=${q}`;
+    if (/spotify/.test(t)) return `https://open.spotify.com/search/${q}`;
+    return `https://www.google.com/search?q=${q}`;
+  }
+  if (/^https?:\/\//.test(target.trim())) return target.trim();
+  if (known[t]) return known[t];
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/.test(t)) return `https://${t}`;
+  return `https://www.google.com/search?q=${encodeURIComponent(target)}`;
+}
+
+/**
+ * Understands an app request however the speech model words it ({request:"settings connectors"},
+ * {command:"open_settings"}, {page:"connectors"} …) and turns it into screen actions.
+ */
+export function resolveAppAction(args: Record<string, unknown>): UiAction[] {
+  const text = Object.entries(args)
+    .map(([k, v]) => `${k} ${typeof v === "string" ? v : JSON.stringify(v)}`)
+    .join(" ")
+    .toLowerCase()
+    .replace(/[_\-]+/g, " ");
+  const has = (re: RegExp) => re.test(text);
+  if (has(/\b(close|dismiss|hide|exit|go back|back to chat)\b/) && !has(/\bsidebar\b/)) return [{ action: "close_panel" }];
+  if (has(/\bnew (chat|conversation)\b|\bstart over\b|\bnew chat\b/)) return [{ action: "new_chat" }];
+  if (has(/\b(dark|night)\b/) && has(/\b(theme|mode)\b|^(?!.*(settings|page)).*\bdark\b/)) return [{ action: "theme", theme: "dark" }];
+  if (has(/\blight\b/) && has(/\b(theme|mode)\b/)) return [{ action: "theme", theme: "light" }];
+  if (has(/\bsidebar|side bar|menu\b/)) return [{ action: "sidebar", open: !has(/\b(close|hide|collapse)\b/) }];
+  if (has(/\bscroll\b/)) return [{ action: "scroll", to: has(/\btop|up\b/) ? "top" : "bottom" }];
+  if (has(/\b(assessment|psychometric|personality test|aptitude test)\b/) && has(/\b(start|take|begin|do)\b/)) return [{ action: "start_assessment" }];
+  const tab: UiAction["tab"] | undefined = has(/connector|plugin|integration/)
+    ? "connectors"
+    : has(/\bdata\b|export|delete (my )?(chats|data)|privacy/)
+      ? "data"
+      : has(/security|password|account/)
+        ? "security"
+        : has(/personali[sz]|profile|about me/)
+          ? "personalization"
+          : has(/insight|developer|analytics/)
+            ? "developer"
+            : has(/settings?|preferences|general/)
+              ? "general"
+              : undefined;
+  if (tab) return [{ action: "open_panel", panel: "settings", tab }];
+  if (has(/journey|progress|dashboard|roadmap|plan/)) return [{ action: "open_panel", panel: "journey" }];
+  if (has(/follow ?ups?|remind/)) return [{ action: "open_panel", panel: "followups" }];
+  if (has(/\blab\b|scenario|what if/)) return [{ action: "open_panel", panel: "lab" }];
+  if (has(/human|counsell?or review|\breview\b|real counsell?or/)) return [{ action: "open_panel", panel: "humanSupport" }];
+  return [];
+}
 
 export default function LiveAgent(props: LiveAgentProps) {
   const { userKey, firstName, onClose, getSessionState, getScreenName, getScreen, onUiActions, memoryEnabled, onClassicVoice } = props;
@@ -121,6 +198,27 @@ export default function LiveAgent(props: LiveAgentProps) {
   const [viewing, setViewing] = useState<SavedSession | null>(null);
   const [userSpeaking, setUserSpeaking] = useState(false);
   const [endNote, setEndNote] = useState<string | null>(null);
+  const [lang, setLang] = useState<LiveLang>("en");
+  const [desktop, setDesktop] = useState<{ enabled: boolean; workspace?: string }>({ enabled: false });
+  const [links, setLinks] = useState<{ url: string; label: string }[]>([]);
+  const [approval, setApproval] = useState<{ command: string; resolve: (ok: boolean) => void } | null>(null);
+  const [activity, setActivity] = useState<string | null>(null);
+  const gender = voiceGender(voice);
+  const desktopRef = useRef(desktop);
+  useEffect(() => {
+    desktopRef.current = desktop;
+  }, [desktop]);
+  // computer control is available only when the app runs on this computer (localhost)
+  useEffect(() => {
+    let off = false;
+    fetch("/api/live/desktop", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j: { enabled?: boolean; workspace?: string }) => !off && setDesktop({ enabled: Boolean(j.enabled), workspace: j.workspace }))
+      .catch(() => undefined);
+    return () => {
+      off = true;
+    };
+  }, []);
 
   const convRef = useRef<LiveConversation | null>(null);
   const lipRef = useRef<LipSync | null>(null);
@@ -141,6 +239,7 @@ export default function LiveAgent(props: LiveAgentProps) {
         if (isLiveVoice(p.voice)) setVoice(p.voice);
         if (typeof p.volume === "number") setVolume(Math.max(0, Math.min(1, p.volume)));
         if (typeof p.sensitivity === "number") setSensitivity(p.sensitivity);
+        if (isLiveLang(p.lang)) setLang(p.lang);
       });
     } catch {
       // defaults
@@ -148,11 +247,11 @@ export default function LiveAgent(props: LiveAgentProps) {
   }, [histKey, prefKey]);
   useEffect(() => {
     try {
-      localStorage.setItem(prefKey, JSON.stringify({ voice, volume, sensitivity }));
+      localStorage.setItem(prefKey, JSON.stringify({ voice, volume, sensitivity, lang }));
     } catch {
       // ignore
     }
-  }, [prefKey, voice, volume, sensitivity]);
+  }, [prefKey, voice, volume, sensitivity, lang]);
 
   const drive = useRef<AvatarDrive>({
     state: "idle",
@@ -204,6 +303,66 @@ export default function LiveAgent(props: LiveAgentProps) {
       if (name === "read_screen") {
         const snap = getScreen();
         return snap ? { status: "ok", ...snap } : { status: "no_panel_open", note: "Only the chat is on screen. Offer to open a panel with control_app." };
+      }
+      if (name === "app_action") {
+        // runs right here in the browser: no server round-trip, so the screen changes instantly
+        const ui = resolveAppAction(args);
+        if (debugOn()) ((window as unknown as { __liveTools: unknown[] }).__liveTools ||= []).push({ name, args, result: ui });
+        if (!ui.length) return { status: "not_understood", note: "Ask which page or settings tab they mean (journey, follow-ups, Scenario Lab, counsellor review, settings: general, personalization, connectors, data, security, insights)." };
+        onUiActions(ui);
+        if (ui.some((u) => u.action === "open_panel" || u.action === "start_assessment")) setMinimized(true);
+        return { status: "done_on_screen", did: ui.map((u) => [u.action, u.panel, u.tab, u.theme].filter(Boolean).join(" ")).join("; "), note: "Done. Confirm in a few words." };
+      }
+      if (name === "open_website" && !desktopRef.current.enabled) {
+        const url = websiteUrl(String(args.target || args.url || ""), args.search ? String(args.search) : undefined);
+        const w = window.open(url, "_blank");
+        if (w) {
+          try {
+            w.opener = null;
+          } catch {
+            // cross-origin already
+          }
+          return { status: "opened", url };
+        }
+        // the browser blocked a tab opened without a click: offer a one-tap button on the call screen
+        setLinks((l) => [{ url, label: siteLabel(url) }, ...l.filter((x) => x.url !== url)].slice(0, 3));
+        return { status: "blocked_by_browser", url, note: "The browser blocked the new tab. Tell them to tap the Open button on the call screen." };
+      }
+      if (name === "open_website" || DESKTOP_TOOLS.has(name)) {
+        if (!desktopRef.current.enabled)
+          return { status: "unavailable", note: "Computer control works only when the app runs on their own computer at localhost. Offer to help another way." };
+        let approved = false;
+        if (name === "run_command") {
+          const command = String(args.command || args.cmd || "").slice(0, 2000);
+          approved = await new Promise<boolean>((resolve) => setApproval({ command, resolve }));
+          setApproval(null);
+          if (!approved) return { status: "denied_by_user", note: "They chose not to run it. Ask what they'd like instead." };
+        }
+        const label =
+          name === "open_website" || name === "computer_open"
+            ? `Opening ${String(args.target || args.app || "").slice(0, 40)}${args.search ? ` — ${String(args.search).slice(0, 40)}` : ""}`
+            : name === "write_file"
+              ? `Writing ${String(args.path || "").slice(0, 60)}`
+              : name === "run_file"
+                ? `Running ${String(args.path || "").slice(0, 60)}`
+                : name === "run_command"
+                  ? `Running: ${String(args.command || "").slice(0, 60)}`
+                  : name === "open_in_vscode"
+                    ? "Opening VS Code"
+                    : "Working on your computer…";
+        setActivity(label);
+        try {
+          const r = await fetch("/api/live/desktop", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: name === "open_website" ? "computer_open" : name, args, approved }),
+          });
+          const j = (await r.json().catch(() => ({}))) as { result?: Record<string, unknown> };
+          if (debugOn()) ((window as unknown as { __liveTools: unknown[] }).__liveTools ||= []).push({ name, args, result: j.result });
+          return j.result || { status: "failed" };
+        } finally {
+          setTimeout(() => setActivity((a) => (a === label ? null : a)), 2500);
+        }
       }
       const res = await fetch("/api/live/tool", {
         method: "POST",
@@ -278,7 +437,7 @@ export default function LiveAgent(props: LiveAgentProps) {
             if (reason !== "ended" && reason !== "restart" && reason !== "goodbye" && reason !== "closed") setEndNote(reason);
           },
         },
-        { voice, history: initial }
+        { voice, lang, history: initial }
       );
       conv.setSensitivity(sensitivity);
       convRef.current = conv;
@@ -286,7 +445,7 @@ export default function LiveAgent(props: LiveAgentProps) {
       await conv.start();
       conv.setVolume(volume);
     },
-    [getScreenName, getSessionState, memoryEnabled, persist, runTool, sensitivity, voice, volume]
+    [getScreenName, getSessionState, lang, memoryEnabled, persist, runTool, sensitivity, voice, volume]
   );
 
   const end = useCallback(() => {
@@ -294,15 +453,18 @@ export default function LiveAgent(props: LiveAgentProps) {
   }, []);
 
   const close = useCallback(() => {
+    approval?.resolve(false);
     convRef.current?.end("closed");
+    endAllLiveConversations("closed"); // belt and braces: nothing may keep talking after the call is closed
     onClose();
-  }, [onClose]);
+  }, [approval, onClose]);
 
   // always release the microphone and socket when this unmounts (logout, navigation)
   useEffect(
     () => () => {
       const c = convRef.current;
       if (c && c.state !== "ended") c.end("closed");
+      endAllLiveConversations("closed");
     },
     []
   );
@@ -320,6 +482,9 @@ export default function LiveAgent(props: LiveAgentProps) {
   useEffect(() => {
     convRef.current?.setVoice(voice);
   }, [voice]);
+  useEffect(() => {
+    convRef.current?.setLang(lang);
+  }, [lang]);
 
   // keyboard: Esc minimises, M mutes
   useEffect(() => {
@@ -373,150 +538,259 @@ export default function LiveAgent(props: LiveAgentProps) {
     conn === "connected" ? "bg-emerald-400" : conn === "offline" ? "bg-zinc-500" : "bg-amber-400 animate-pulse";
   const connText = conn === "connected" ? "Connected" : conn === "connecting" ? "Connecting" : conn === "reconnecting" ? "Reconnecting" : "Offline";
 
+  const pickGender = (g: "female" | "male") => {
+    if (voiceGender(voice) !== g) setVoice(g === "male" ? DEFAULT_MALE_VOICE : DEFAULT_LIVE_VOICE);
+  };
   const voiceOptions = (
-    <select
-      aria-label="Voice"
-      value={voice}
-      onChange={(e) => isLiveVoice(e.target.value) && setVoice(e.target.value)}
-      className="lv-input w-full"
-    >
-      {LIVE_VOICES.map((v) => (
-        <option key={v.id} value={v.id}>
-          {v.label} — {v.tone}
-        </option>
+    <select aria-label="Voice" value={voice} onChange={(e) => isLiveVoice(e.target.value) && setVoice(e.target.value)} className="lv-input w-full">
+      {(["female", "male"] as const).map((g) => (
+        <optgroup key={g} label={g === "female" ? "Female voices" : "Male voices"}>
+          {LIVE_VOICES.filter((v) => v.gender === g).map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.label} — {v.tone}
+            </option>
+          ))}
+        </optgroup>
       ))}
     </select>
+  );
+  const genderSeg = (
+    <div className="lv-seg" role="radiogroup" aria-label="Assistant">
+      {(["female", "male"] as const).map((g) => (
+        <button key={g} type="button" role="radio" aria-checked={gender === g} onClick={() => pickGender(g)} data-testid={`live-gender-${g}`}>
+          {g === "female" ? "Female" : "Male"}
+        </button>
+      ))}
+    </div>
+  );
+  const langSeg = (
+    <div className="lv-seg" role="radiogroup" aria-label="Call language">
+      {LIVE_LANGS.map((l) => (
+        <button key={l.id} type="button" role="radio" aria-checked={lang === l.id} onClick={() => setLang(l.id)} title={l.label} data-testid={`live-lang-${l.id}`}>
+          {l.native}
+        </button>
+      ))}
+    </div>
+  );
+  const micBars = (n: number) => (
+    <span className="flex items-end gap-[3px] h-4" aria-hidden="true">
+      {Array.from({ length: n }, (_, i) => (
+        <span key={i} className="lv-bar" style={{ height: `${userSpeaking && !muted ? 30 + ((i * 37) % 70) : 18}%`, opacity: userSpeaking && !muted ? 1 : 0.4 }} />
+      ))}
+    </span>
+  );
+  const talking = state === "speaking";
+
+  // cards that need the user: blocked links, approval for a shell command, what's being done on the computer
+  const actionCards = (
+    <>
+      {approval && (
+        <div className="pointer-events-auto w-full max-w-lg rounded-2xl lv-glass p-3.5 text-[13px]" role="alertdialog" aria-label="Approve command" data-testid="live-approval">
+          <div className="flex items-center gap-2 text-white/70 text-[12px]">
+            <Icon d={I.term} className="w-4 h-4" /> Nova wants to run this on your computer
+          </div>
+          <pre className="mt-2 max-h-28 overflow-auto rounded-xl bg-black/40 px-3 py-2 text-[12.5px] text-emerald-200 whitespace-pre-wrap break-all">{approval.command}</pre>
+          <div className="mt-2.5 flex justify-end gap-2">
+            <button type="button" onClick={() => approval.resolve(false)} className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/15">
+              Deny
+            </button>
+            <button type="button" onClick={() => approval.resolve(true)} className="px-3.5 py-1.5 rounded-full bg-white text-black hover:bg-zinc-200 font-semibold" data-testid="live-approve">
+              Allow
+            </button>
+          </div>
+        </div>
+      )}
+      {links.map((l) => (
+        <a
+          key={l.url}
+          href={l.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() => setLinks((x) => x.filter((y) => y.url !== l.url))}
+          className="pointer-events-auto inline-flex items-center gap-2 rounded-full bg-white text-black hover:bg-zinc-200 px-4 py-2 text-[13px] font-semibold"
+          data-testid="live-open-link"
+        >
+          <Icon d={I.ext} className="w-4 h-4" /> Open {l.label}
+        </a>
+      ))}
+      {activity && (
+        <div className="inline-flex items-center gap-2 rounded-full lv-chip px-3 py-1.5 text-[12.5px] text-white/85" data-testid="live-activity">
+          <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" /> {activity}
+        </div>
+      )}
+    </>
   );
 
   /* ---------------------------- minimised card ---------------------------- */
   const rootClass = minimized
-    ? "fixed z-[75] bottom-24 sm:bottom-6 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-6 w-[min(94vw,360px)] rounded-3xl lv-glass lv-mini-enter"
+    ? "fixed z-[75] bottom-24 sm:bottom-6 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-6 w-[min(94vw,380px)] rounded-3xl lv-glass lv-mini-enter"
     : "fixed inset-0 z-[80] lv-stage flex flex-col";
 
   return (
-    <div className={rootClass} role="dialog" aria-label="Live voice counsellor" data-testid="live-agent" data-state={state} data-minimized={minimized ? "1" : "0"}>
-      {/* the avatar stays mounted in both layouts so the conversation and animation never restart */}
-      <div className={minimized ? "absolute left-3 top-1/2 -translate-y-1/2 w-16 h-16 rounded-2xl overflow-hidden lv-mini-avatar" : "absolute inset-0"}>
-        <Avatar3D drive={drive} compact={minimized} className="absolute inset-0" />
-      </div>
-
+    <div className={rootClass} role="dialog" aria-label="Voice call with Nova" data-testid="live-agent" data-state={state} data-minimized={minimized ? "1" : "0"} data-gender={gender}>
       {minimized ? (
-        <div className="relative flex items-center gap-2 pl-[5.25rem] pr-3 py-3 min-h-[5.5rem]">
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-1.5 text-[11px] text-sky-200/80">
-              <span className={`w-1.5 h-1.5 rounded-full ${dot}`} />
-              <span data-testid="live-state-label">{label}</span>
-              {active && <span className="ml-auto tabular-nums text-white/50">{fmt(elapsed)}</span>}
+        <div className="relative">
+          <div className="flex items-center gap-2 p-3">
+            <div className="relative w-16 h-16 rounded-2xl overflow-hidden lv-mini-avatar shrink-0" style={{ boxShadow: talking ? "0 0 0 2px #fafafa" : undefined }}>
+              <Avatar3D drive={drive} compact gender={gender} className="absolute inset-0" />
             </div>
-            <p className="mt-0.5 text-[13px] leading-snug text-white/90 line-clamp-2" data-testid="live-mini-caption">
-              {caption || (active ? "Ask me about anything on your screen." : "Tap to start talking.")}
-            </p>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] text-white/70">
+                <span className={`lv-state-dot lv-${state}`} />
+                <span data-testid="live-state-label">{label}</span>
+                {active && <span className="ml-auto tabular-nums text-white/50">{fmt(elapsed)}</span>}
+              </div>
+              <p className="mt-0.5 text-[13px] leading-snug text-white/90 line-clamp-2" data-testid="live-mini-caption">
+                {caption || (active ? "Ask me anything — I'm listening." : "Tap call to start talking.")}
+              </p>
+            </div>
+            <div className="flex flex-col gap-1 self-start -mt-1 -mr-1">
+              <div className="flex">
+                <button type="button" onClick={() => setMinimized(false)} aria-label="Expand call" title="Expand" className="lv-icon-btn !w-8 !h-8" data-testid="live-expand">
+                  <Icon d={I.max} className="w-4 h-4" />
+                </button>
+                <button type="button" onClick={close} aria-label="Close call" title="Close" className="lv-icon-btn !w-8 !h-8" data-testid="live-mini-close">
+                  <Icon d={I.x} className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
           </div>
-          {active ? (
-            <>
-              <button type="button" onClick={toggleMute} aria-label={muted ? "Unmute microphone" : "Mute microphone"} className={`lv-icon-btn ${muted ? "lv-danger-soft" : ""}`}>
-                <Icon d={muted ? I.micOff : I.mic} />
+          <div className="flex items-center justify-center gap-2 px-3 pb-3">
+            {active ? (
+              <>
+                <button type="button" onClick={toggleMute} aria-label={muted ? "Unmute microphone" : "Mute microphone"} className={`lv-icon-btn bg-white/10 ${muted ? "lv-danger-soft" : ""}`}>
+                  <Icon d={muted ? I.micOff : I.mic} />
+                </button>
+                <button type="button" onClick={end} aria-label="End call" className="lv-icon-btn lv-danger !w-14">
+                  <Icon d={I.phone} className="w-5 h-5 rotate-[135deg]" />
+                </button>
+              </>
+            ) : (
+              <button type="button" onClick={() => void start()} aria-label="Start call" className="lv-icon-btn lv-primary !w-14">
+                <Icon d={I.phone} />
               </button>
-              <button type="button" onClick={end} aria-label="End conversation" className="lv-icon-btn lv-danger">
-                <Icon d={I.phone} className="w-5 h-5 rotate-[135deg]" />
-              </button>
-            </>
-          ) : (
-            <button type="button" onClick={() => void start()} aria-label="Start conversation" className="lv-icon-btn lv-primary">
-              <Icon d={I.play} />
-            </button>
-          )}
-          <button type="button" onClick={() => setMinimized(false)} aria-label="Expand voice" className="lv-icon-btn">
-            <Icon d={I.max} />
-          </button>
+            )}
+          </div>
+          {(links.length > 0 || approval || activity) && <div className="flex flex-col items-center gap-2 px-3 pb-3">{actionCards}</div>}
         </div>
       ) : (
         <>
-          {/* top bar */}
+          {/* top bar: who you're talking to, call time, window controls ( – minimise, × close ) */}
           <header className="relative z-10 flex items-center gap-2 px-3 sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl lv-logo grid place-items-center text-[13px] font-semibold text-white">N</div>
+              <div className="w-9 h-9 rounded-full lv-logo grid place-items-center text-[14px] font-semibold text-white">N</div>
               <div className="min-w-0">
                 <div className="text-[15px] font-semibold text-white leading-tight">Nova</div>
-                <div className="text-[11px] text-sky-200/70 leading-tight truncate">Live career counsellor · English</div>
+                <div className="flex items-center gap-1.5 text-[11.5px] text-white/60 leading-tight" data-testid="live-conn" title={model ? `Model: ${model}` : undefined}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${dot}`} />
+                  <span>{active ? `${connText} · ` : ""}</span>
+                  <span className="tabular-nums" data-testid="live-timer">
+                    {active ? fmt(elapsed) : "Voice call"}
+                  </span>
+                </div>
               </div>
             </div>
-            <div className="hidden sm:flex items-center gap-2 ml-4 px-2.5 py-1 rounded-full lv-chip text-[11px] text-white/80" data-testid="live-conn" title={model ? `Model: ${model}` : undefined}>
-              <span className={`w-1.5 h-1.5 rounded-full ${dot}`} />
-              {connText}
-            </div>
-            <div className="flex-1 text-center">
-              {active && (
-                <span className="tabular-nums text-sm text-white/80 px-3 py-1 rounded-full lv-chip" data-testid="live-timer">
-                  {fmt(elapsed)}
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-1">
+            <div className="flex-1" />
+            <div className="hidden md:block">{langSeg}</div>
+            <div className="flex items-center gap-0.5">
               <button type="button" onClick={() => setPanel(panel === "transcript" ? null : "transcript")} aria-label="Transcript" aria-pressed={panel === "transcript"} className="lv-icon-btn">
                 <Icon d={I.list} />
               </button>
               <button type="button" onClick={() => setPanel(panel === "history" ? null : "history")} aria-label="Conversation history" aria-pressed={panel === "history"} className="lv-icon-btn">
                 <Icon d={I.clock} />
               </button>
-              <button type="button" onClick={() => setPanel(panel === "settings" ? null : "settings")} aria-label="Voice settings" aria-pressed={panel === "settings"} className="lv-icon-btn">
+              <button type="button" onClick={() => setPanel(panel === "settings" ? null : "settings")} aria-label="Call settings" aria-pressed={panel === "settings"} className="lv-icon-btn">
                 <Icon d={I.gear} />
               </button>
-              <button type="button" onClick={() => setMinimized(true)} aria-label="Minimize voice" className="lv-icon-btn">
+              <span className="w-px h-5 bg-white/10 mx-1" />
+              <button type="button" onClick={() => setMinimized(true)} aria-label="Minimize call" title="Minimize" className="lv-icon-btn" data-testid="live-minimize">
                 <Icon d={I.min} />
               </button>
-              <button type="button" onClick={close} aria-label="Close voice" className="lv-icon-btn">
+              <button type="button" onClick={close} aria-label="Close call" title="Close" className="lv-icon-btn hover:!bg-red-600" data-testid="live-close">
                 <Icon d={I.x} />
               </button>
             </div>
           </header>
 
-          {/* stage: state + caption over the avatar */}
-          <div className="relative z-10 flex-1 min-h-0 flex flex-col justify-end items-center px-4 pointer-events-none">
-            <div className="mb-3 flex items-center gap-2 px-3 py-1.5 rounded-full lv-chip text-[13px] text-white/90" data-testid="live-state-label" aria-live="polite">
-              <span className={`lv-state-dot lv-${state}`} />
-              {label}
-            </div>
-            <p
-              className={`lv-caption max-w-2xl text-center text-[15px] sm:text-lg leading-relaxed min-h-[3.5rem] line-clamp-3 ${captionRole === "user" ? "text-sky-200/90 italic" : "text-white/95"}`}
-              data-testid="live-caption"
+          {/* the call: Nova's video tile, your tile, live captions */}
+          <main className="relative z-10 flex-1 min-h-0 flex flex-col items-center justify-center gap-3 px-3 sm:px-6">
+            <div
+              className="relative w-full max-w-[920px] aspect-[3/4] sm:aspect-video max-h-full min-h-0 rounded-[26px] overflow-hidden lv-tile"
+              data-talking={talking ? "1" : "0"}
+              data-listening={state === "listening" ? "1" : "0"}
+              style={{ maxHeight: "min(100%, 70vh)" }}
             >
-              {caption || (state === "idle" ? `Hi${firstName ? ` ${firstName}` : ""} — press start and just talk. You can interrupt me any time.` : "")}
-            </p>
-            {error && (
-              <div className="pointer-events-auto mt-2 max-w-md text-center text-[13px] text-amber-200 bg-amber-500/10 border border-amber-400/30 rounded-2xl px-4 py-2" role="alert" data-testid="live-error">
-                {error}
-                {state === "error" && onClassicVoice && (
-                  <button type="button" onClick={onClassicVoice} className="block mx-auto mt-1 underline text-amber-100">
-                    Use the classic voice mode instead
-                  </button>
-                )}
+              <Avatar3D drive={drive} gender={gender} className="absolute inset-0" />
+              <div className="absolute top-3 left-3 flex items-center gap-2 px-2.5 py-1 rounded-full lv-nametag text-[12px] text-white" data-testid="live-state-label" aria-live="polite">
+                <span className={`lv-state-dot lv-${state}`} />
+                {label}
+              </div>
+              <div className="absolute bottom-3 left-3 flex items-center gap-2 px-2.5 py-1 rounded-lg lv-nametag text-[12.5px] text-white">
+                <span className="font-semibold">Nova</span>
+                <span className="text-white/60">{LIVE_VOICES.find((v) => v.id === voice)?.label}</span>
+              </div>
+              {/* you */}
+              <div className="absolute bottom-3 right-3 w-24 h-16 sm:w-36 sm:h-24 rounded-xl lv-self grid place-items-center" data-talking={userSpeaking && !muted ? "1" : "0"}>
+                <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-zinc-600 grid place-items-center text-white font-semibold text-[15px]">{(firstName || "Y").slice(0, 1).toUpperCase()}</div>
+                <div className="absolute bottom-1.5 left-2 right-2 flex items-center justify-between text-[10.5px] text-white/75">
+                  <span>You</span>
+                  {muted ? <Icon d={I.micOff} className="w-3.5 h-3.5 text-red-300" /> : micBars(3)}
+                </div>
+              </div>
+            </div>
+
+            <div className="w-full max-w-3xl flex flex-col items-center gap-2 pointer-events-none">
+              <p
+                className={`lv-caption text-center text-[15px] sm:text-[17px] leading-relaxed min-h-[3rem] line-clamp-3 ${captionRole === "user" ? "text-white/60 italic" : "text-white/95"}`}
+                data-testid="live-caption"
+              >
+                {caption || (state === "idle" ? `Hi${firstName ? ` ${firstName}` : ""} — start the call and ask me anything. You can interrupt me any time.` : "")}
+              </p>
+              {actionCards}
+              {error && (
+                <div className="pointer-events-auto max-w-md text-center text-[13px] text-amber-100 bg-amber-500/10 border border-amber-400/30 rounded-2xl px-4 py-2" role="alert" data-testid="live-error">
+                  {error}
+                  {state === "error" && onClassicVoice && (
+                    <button type="button" onClick={onClassicVoice} className="block mx-auto mt-1 underline text-amber-50">
+                      Use the classic voice mode instead
+                    </button>
+                  )}
+                </div>
+              )}
+              {endNote && !active && <div className="text-[13px] text-white/60">{endNote}</div>}
+            </div>
+          </main>
+
+          {/* call controls */}
+          <div className="relative z-10 flex flex-col items-center gap-2.5 px-3 pb-[max(1.1rem,env(safe-area-inset-bottom))] pt-3">
+            {!active && (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {genderSeg}
+                <span className="md:hidden">{langSeg}</span>
               </div>
             )}
-            {endNote && !active && <div className="mt-2 text-[13px] text-white/60">{endNote}</div>}
-          </div>
-
-          {/* control dock */}
-          <div className="relative z-10 flex justify-center px-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3">
-            <div className="flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 rounded-[1.75rem] lv-glass">
+            <div className="flex items-center gap-3 sm:gap-4">
               {active ? (
                 <>
-                  <button type="button" onClick={toggleMute} aria-label={muted ? "Unmute microphone" : "Mute microphone"} aria-pressed={muted} className={`relative lv-round-btn ${muted ? "lv-danger-soft" : ""}`} data-testid="live-mute">
+                  <button type="button" onClick={toggleMute} aria-label={muted ? "Unmute microphone" : "Mute microphone"} aria-pressed={muted} className="relative lv-round-btn" data-testid="live-mute">
                     {!muted && <span ref={micRingRef} className="absolute inset-0 rounded-full lv-mic-ring" />}
                     <Icon d={muted ? I.micOff : I.mic} className="w-6 h-6 relative" />
                   </button>
-                  <button type="button" onClick={end} className="lv-end-btn" data-testid="live-end">
+                  <button type="button" onClick={() => setPanel(panel === "transcript" ? null : "transcript")} aria-label="Captions and transcript" aria-pressed={panel === "transcript"} className="lv-round-btn hidden sm:grid">
+                    <Icon d={I.list} className="w-6 h-6" />
+                  </button>
+                  <button type="button" onClick={end} className="lv-end-btn" data-testid="live-end" aria-label="End call">
                     <Icon d={I.phone} className="w-5 h-5 rotate-[135deg]" />
                     <span>End</span>
                   </button>
                 </>
               ) : (
                 <button type="button" onClick={() => void start(continueFrom.current || undefined)} className="lv-start-btn" data-testid="live-start">
-                  <Icon d={I.mic} className="w-5 h-5" />
-                  <span>{state === "ended" || state === "error" ? "Start again" : "Start conversation"}</span>
+                  <Icon d={I.phone} className="w-5 h-5" />
+                  <span>{state === "ended" || state === "error" ? "Call again" : "Start call"}</span>
                 </button>
               )}
-              <div className="hidden sm:flex items-center gap-2 pl-2 border-l border-white/10">
+              <div className="hidden sm:flex items-center gap-2 pl-2">
                 <Icon d={I.vol} className="w-4 h-4 text-white/60" />
                 <input type="range" min={0} max={1} step={0.05} value={volume} onChange={(e) => setVolume(Number(e.target.value))} aria-label="Volume" className="lv-range w-24" />
               </div>
@@ -547,6 +821,14 @@ export default function LiveAgent(props: LiveAgentProps) {
 
               {panel === "settings" ? (
                 <div className="p-4 space-y-5 text-sm text-white/85 overflow-y-auto">
+                  <div>
+                    <span className="block mb-1.5 text-white/60 text-[12px]">Assistant</span>
+                    {genderSeg}
+                  </div>
+                  <div>
+                    <span className="block mb-1.5 text-white/60 text-[12px]">Call language{active ? " (switches now, keeps the conversation)" : ""}</span>
+                    {langSeg}
+                  </div>
                   <label className="block">
                     <span className="block mb-1.5 text-white/60 text-[12px]">Voice{active ? " (switches instantly, keeps the conversation)" : ""}</span>
                     {voiceOptions}
@@ -556,20 +838,25 @@ export default function LiveAgent(props: LiveAgentProps) {
                     <input type="range" min={0} max={1} step={0.05} value={volume} onChange={(e) => setVolume(Number(e.target.value))} className="lv-range w-full" aria-label="Volume level" />
                   </label>
                   <fieldset>
-                    <legend className="mb-1.5 text-white/60 text-[12px]">Interrupting Nova</legend>
+                    <legend className="mb-1.5 text-white/60 text-[12px]">Background noise / interrupting</legend>
                     <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Interruption sensitivity">
                       {[
                         { v: 0.25, l: "Harder" },
                         { v: 0.6, l: "Normal" },
                         { v: 0.9, l: "Easier" },
                       ].map((o) => (
-                        <button key={o.l} type="button" role="radio" aria-checked={Math.abs(sensitivity - o.v) < 0.05} onClick={() => setSensitivity(o.v)} className={`px-2 py-2 rounded-xl text-[12px] border ${Math.abs(sensitivity - o.v) < 0.05 ? "bg-sky-400/20 border-sky-300/50 text-white" : "border-white/10 text-white/70 hover:bg-white/5"}`}>
+                        <button key={o.l} type="button" role="radio" aria-checked={Math.abs(sensitivity - o.v) < 0.05} onClick={() => setSensitivity(o.v)} className={`px-2 py-2 rounded-xl text-[12px] border ${Math.abs(sensitivity - o.v) < 0.05 ? "bg-white/15 border-white/40 text-white" : "border-white/10 text-white/70 hover:bg-white/5"}`}>
                           {o.l}
                         </button>
                       ))}
                     </div>
-                    <p className="mt-1.5 text-[11px] text-white/45">Use “Harder” on speakers in a noisy room, “Easier” with headphones.</p>
+                    <p className="mt-1.5 text-[11px] text-white/45">“Harder” ignores more background noise (noisy room, speakers); “Easier” suits a quiet room or headphones.</p>
                   </fieldset>
+                  <div className="text-[11px] text-white/55 leading-relaxed rounded-xl bg-white/5 p-3" data-testid="live-desktop-note">
+                    {desktop.enabled
+                      ? `Computer control is on: Nova can open apps and websites, and create and run code in ${desktop.workspace}. Shell commands always ask you first.`
+                      : "Computer control (opening VS Code and other apps, running code) works when this app runs on your own computer at localhost. Websites open in a new tab."}
+                  </div>
                   <div className="text-[11px] text-white/45 leading-relaxed">
                     {model ? `Real-time model: ${model}. ` : ""}Your voice goes straight to the speech model over an encrypted connection using a single-use key; nothing is recorded. Transcripts of past conversations stay in this browser.
                   </div>
@@ -608,7 +895,7 @@ export default function LiveAgent(props: LiveAgentProps) {
                     {(panel === "history" && viewing ? viewing.turns : turns).length === 0 && <p className="text-[13px] text-white/50">The conversation will appear here as you talk.</p>}
                     {(panel === "history" && viewing ? viewing.turns : turns).map((t) => (
                       <div key={t.id} className={t.role === "user" ? "flex justify-end" : ""}>
-                        <div className={`max-w-[88%] rounded-2xl px-3 py-2 text-[13.5px] leading-relaxed ${t.role === "user" ? "bg-sky-400/15 text-sky-50 rounded-br-md" : "bg-white/[0.06] text-white/90 rounded-bl-md"}`} data-role={t.role}>
+                        <div className={`max-w-[88%] rounded-2xl px-3 py-2 text-[13.5px] leading-relaxed ${t.role === "user" ? "bg-white/[0.12] text-white rounded-br-md" : "bg-white/[0.06] text-white/90 rounded-bl-md"}`} data-role={t.role}>
                           {t.text || "…"}
                           {t.interrupted && <span className="ml-1 text-[11px] text-pink-200/70">(interrupted)</span>}
                         </div>

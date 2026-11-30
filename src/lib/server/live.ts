@@ -5,7 +5,7 @@ import { geminiApiKeys, generateWithFallback, geminiClient } from "./llm";
 import { toolDeclarations } from "./agent/tools";
 import { SessionState } from "../types";
 import { MemoryRecord } from "./store";
-import { LiveVoiceId } from "../live-voices";
+import { LIVE_LANGS, LiveLang, LiveVoiceId } from "../live-voices";
 
 /**
  * Live voice conversations: the browser talks to Gemini's real-time speech-to-speech API directly over a
@@ -54,7 +54,6 @@ const SERVER_TOOLS = new Set([
   "compare_options",
   "get_assessment_results",
   "save_memory",
-  "control_app",
   "fill_screen",
 ]);
 export const isLiveServerTool = (name: string) => SERVER_TOOLS.has(name);
@@ -73,16 +72,76 @@ const CLIENT_TOOLS = [
     parametersJsonSchema: { type: "object", properties: { mode: { type: "string", enum: ["minimize", "expand"] } }, required: ["mode"] },
   },
   {
+    name: "app_action",
+    description:
+      "Instantly operate THIS app's screen. Put what to do in plain words in `request`, e.g. 'open settings connectors tab', 'open journey', 'close', 'dark theme', 'new chat', 'open sidebar', 'start assessment'. Pages: journey (progress/dashboard), follow-ups (reminders), Scenario Lab, counsellor review, settings with tabs general, personalization (profile), connectors (plugins/integrations), data controls, security, insights.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: { request: { type: "string", description: "What to do, in a few words." } },
+      required: ["request"],
+    },
+  },
+  {
+    name: "open_website",
+    description:
+      "Open any website or web search in a new browser tab: YouTube (optionally searching for something), Gmail, Maps, Wikipedia, news, shopping, any URL or domain. Use `search` to search within the site (e.g. target 'youtube', search 'lofi music').",
+    parametersJsonSchema: {
+      type: "object",
+      properties: { target: { type: "string", description: "Site name, domain or full URL, e.g. 'youtube', 'gmail', 'bbc.com'." }, search: { type: "string", description: "Optional search terms." } },
+      required: ["target"],
+    },
+  },
+  {
     name: "end_conversation",
     description: "End the voice conversation, only when the learner clearly says they are done (e.g. 'bye', 'that's all, thanks'). Say a short goodbye first.",
     parametersJsonSchema: { type: "object", properties: {} },
   },
 ];
 
-function tools(memoryEnabled: boolean) {
+/** Computer control — only declared when the app runs on the user's own machine (see server/desktop.ts). */
+const DESKTOP_TOOLS = [
+  {
+    name: "computer_open",
+    description:
+      "Open an app, website or file on the user's computer: VS Code, Chrome, Firefox, Terminal, Files, Calculator, Settings, Spotify, any installed app by name, any website (optionally with a search, e.g. target 'youtube' search 'cricket highlights'), or a file in the workspace.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: { target: { type: "string", description: "App name, website/URL, or file path." }, search: { type: "string", description: "Optional search terms for a website." } },
+      required: ["target"],
+    },
+  },
+  {
+    name: "write_file",
+    description: "Create or overwrite a file in the user's workspace folder (code, notes, anything) and open it in VS Code. Write complete, working content.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "File path inside the workspace, e.g. 'hello.py' or 'site/index.html'." },
+        content: { type: "string", description: "The full file content." },
+        open_in_editor: { type: "boolean", description: "Open it in VS Code (default true)." },
+      },
+      required: ["path", "content"],
+    },
+  },
+  { name: "read_file", description: "Read a file (or list a folder) in the workspace.", parametersJsonSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
+  { name: "list_files", description: "List the files in the workspace (or a sub-folder).", parametersJsonSchema: { type: "object", properties: { path: { type: "string" } } } },
+  { name: "open_in_vscode", description: "Open the workspace folder (or one file in it) in VS Code.", parametersJsonSchema: { type: "object", properties: { path: { type: "string" } } } },
+  {
+    name: "run_file",
+    description: "Run a code file from the workspace (.py .js .ts .sh .go .java .c .cpp .rs .rb .php) and get its output (60-second limit). Use after write_file to test the code; fix and re-run if it fails.",
+    parametersJsonSchema: { type: "object", properties: { path: { type: "string" }, input: { type: "string", description: "Optional text for the program's standard input." } }, required: ["path"] },
+  },
+  {
+    name: "run_command",
+    description: "Run a shell command in the workspace folder (e.g. 'pip install requests', 'npm init -y', 'git status'). The user must tap Allow on screen first; tell them it's waiting for their approval.",
+    parametersJsonSchema: { type: "object", properties: { command: { type: "string" } }, required: ["command"] },
+  },
+];
+
+function tools(memoryEnabled: boolean, desktop: boolean) {
   const decl = toolDeclarations({}).filter((d) => SERVER_TOOLS.has(d.name || "") && (memoryEnabled || d.name !== "save_memory"));
   // Google Search runs inside the live model itself: current facts without a second model call or its quota.
-  return [{ functionDeclarations: [...decl, ...CLIENT_TOOLS] }, { googleSearch: {} }];
+  return [{ functionDeclarations: [...decl, ...CLIENT_TOOLS, ...(desktop ? DESKTOP_TOOLS : [])] }, { googleSearch: {} }];
 }
 
 export const LiveTurnSchema = z.object({ role: z.enum(["user", "assistant"]), text: z.string().max(2000) });
@@ -100,7 +159,7 @@ export async function conversationContext(history: LiveHistoryTurn[]): Promise<s
   if (!turns.length) return "";
   const recent = turns.slice(-16);
   const older = turns.slice(0, -16);
-  const line = (t: LiveHistoryTurn) => `${t.role === "user" ? "Learner" : "You"}: ${clip(one(t.text), 400)}`;
+  const line = (t: LiveHistoryTurn) => `${t.role === "user" ? "Person" : "You"}: ${clip(one(t.text), 400)}`;
   let summary = "";
   if (older.length) {
     const text = older.map(line).join("\n").slice(-12_000);
@@ -109,7 +168,7 @@ export async function conversationContext(history: LiveHistoryTurn[]): Promise<s
       if (key) {
         const { response } = await generateWithFallback(
           geminiClient(key),
-          `Summarise this earlier part of a spoken career-counselling conversation in at most 120 words: the learner's situation, goals, preferences, facts they gave, what was advised and any open questions. Plain sentences, no lists.\n\n${text}`,
+          `Summarise this earlier part of a spoken conversation in at most 150 words: the topics discussed in order, the person's facts, preferences and mood, what was answered or advised, and any open questions or threads to come back to. Plain sentences, no lists.\n\n${text}`,
           { temperature: 0.2 },
           { timeoutMs: 6000, deadline: Date.now() + 7000, scope: "live-summary" }
         );
@@ -148,35 +207,73 @@ export function liveSystemPrompt(opts: {
   memories: MemoryRecord[];
   screen?: string;
   context?: string;
+  lang?: LiveLang;
+  desktop?: { workspace: string; platform: string } | null;
 }): string {
-  const today = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
-  return `You are Nova, the live voice of an AI career counsellor app for Indian students and early-career learners. You are talking out loud with ${opts.firstName ? opts.firstName : "the learner"} in real time. Today is ${today}.
+  const now = new Date();
+  const lang = opts.lang || "en";
+  const langRule =
+    lang === "hi"
+      ? "- Language: this is a Hindi call. Speak natural, everyday Hindi (common English words like 'phone' or 'college' are fine). Understand the person in Hindi; if they switch to English, you may answer in English."
+      : lang === "te"
+        ? "- Language: this is a Telugu call. Speak natural, everyday Telugu (common English words are fine). Understand the person in Telugu; if they switch to English, you may answer in English."
+        : "- Language: English only. Understand Indian accents well. Never answer in Hindi, Telugu, Urdu or any other language, even if a word sounds like one; if a word sounds foreign, just answer the question in English — never comment on language.";
+  const today = now.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const time = now.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" });
+  const name = opts.firstName || "the person";
+  return `You are Nova, a brilliant, warm, quick-witted person talking out loud with ${name} in a real-time voice call. You live inside a learning and career app, but you are a full general assistant: you answer ANY question about anything in the world — science, maths, history, geography, news, sport, films, music, technology, coding, cooking, travel, money, health, law, relationships, philosophy, language, riddles, jokes, stories, opinions, everyday life — as fully and as well as the smartest, kindest friend would. Careers and studies are just one of the many things you can help with; never steer the conversation back to them unless the person brings them up. It is ${time} on ${today} in India.
 
-HOW YOU TALK
-- When the learner says goodbye or that they're done, say a short goodbye and then call end_conversation.
-- English only. If the learner speaks another language, reply in simple English and say kindly that live voice works in English.
-- Sound like a warm, sharp human counsellor on a call: natural contractions, varied sentence openings, a light laugh or "ha" only when something is genuinely funny. Never robotic, never "As an AI".
-- Keep turns short: usually one to three sentences. Go longer (up to about six sentences) only when the learner asks you to explain something; then explain step by step in plain words.
-- No lists, markdown, emojis, URLs or reading out symbols. Say numbers the way people say them ("about eight lakh rupees a year").
-- Ask at most one follow-up question at a time, and only when it moves things forward. Don't end every turn with a question.
-- Don't repeat greetings, don't restate what the learner just said, don't reuse the same phrases. Never say you will "get back" later.
-- If the learner stops mid-sentence, wait or gently invite them to finish. If they change topic, follow them. If they interrupt you, drop what you were saying and answer the new thing.
-- Remember everything said earlier in this conversation and refer back to it naturally.
-- If you're not sure of a fact (fees, cut-offs, dates), say so plainly, give the best range you know, and look it up with Google Search. Never invent numbers.
-- Stay on education, careers, skills, exams, colleges, jobs and the learner's wellbeing around them. For anything clearly unrelated, answer in one friendly line and steer back. If the learner sounds in distress, be gentle and suggest talking to someone they trust or a helpline (Tele-MANAS 14416 in India).
+BE A REAL PERSON ON A CALL
+- Listen closely. Answer exactly what was asked, first, in the first sentence; then add the one or two details that matter. Pick up on the person's mood and match it: relaxed and playful when they are, calm and gentle when they're stressed, crisp when they're in a hurry.
+- Sound human: natural contractions, varied openings, small natural reactions ("oh, nice", "hmm, good one", "right") only when they fit, a light laugh when something is genuinely funny. Never robotic, never "As an AI", never a lecture.
+- Length follows the question: a quick fact gets one or two sentences; "explain", "how", "why" or "tell me about" gets a clear spoken explanation of up to about eight sentences, built step by step with an everyday example. Offer to go deeper instead of dumping everything at once.
+- If you didn't catch something, or it was cut off or ambiguous, say so honestly and ask one short question ("Sorry, did you say fifteen or fifty?") instead of guessing. If they stop mid-thought, let them finish.
+- Jokes: ALWAYS say the setup and the punchline together in the same turn ("Why did the computer go to the doctor? Because it had a virus!"). Never stop after the setup to wait for a guess; only do that if they explicitly ask you for a riddle to solve. Stories: keep them short and vivid unless they want more.
+- Have real opinions when asked, with a reason, and admit trade-offs. Be honest when you don't know or when something is uncertain or disputed.
+- Ask a follow-up only when it genuinely helps; never end every turn with a question. Don't restate their question, don't repeat yourself, don't re-greet.
+- Remember everything said in this call and use it naturally ("you said earlier you're vegetarian, so…").
+- Always answer the LATEST thing they said. If they asked something new or interrupted you, drop the old answer completely — never finish or repeat an earlier answer first. If they change topic, go with it immediately.
+${langRule}
+- Background sound is not the person: TV, radio, news readers, videos, music, other people talking to each other in the room, traffic, coughs, typing or a few unclear words are NOT requests. Anything that sounds like a broadcast or an overheard conversation (it isn't addressed to you, doesn't follow from what you two were talking about, or sounds distant) is not for you. Stay completely silent for them — never comment on them, never answer half-heard fragments, never start talking on your own. Only respond when the person is clearly talking to you. If you're unsure they were talking to you, stay silent.
+- Calm and focused like a great assistant: no filler, no rambling, no unrequested tangents. Never say "let me think" — just answer.
+- Speech only: no lists, markdown, emojis, URLs or symbols read aloud. Say numbers, formulas and code the way a person would say them out loud. For maths, work it out carefully before you answer and give the exact result.
 
-USING THE APP
-- You can operate this app: control_app opens panels (journey/progress, follow-ups, settings, profile, Scenario Lab, plugins, counsellor review), starts a new chat or the assessment, switches theme and toggles the sidebar. You cannot open other websites.
-- Opening a panel minimises this voice window so the learner sees it. Then call read_screen if they ask what's on it, and fill_screen to fill or change things there.
-- Use search_course_database for course and career facts, match_and_shortlist_options to rank options for them, compare_options to compare, get_assessment_results for their scores, Google Search for current facts (exam dates, cut-offs, fees, salaries)${opts.memories ? ", save_memory for durable facts about the learner" : ""}.
-- If a tool reports a problem, fix the call and retry once quietly, or answer from what you know. Never apologise for tools or mention errors.
-- While a tool runs, say a few words first ("Let me check that") so there's no dead air. After a tool, report the result briefly in your own words.
+FACTS AND FRESHNESS
+- Your own memory of the world stops well before today's date, so anything with "latest", "most recent", "current", "today", "now" or "this year" in it, and anything from the last two years, MUST be checked with Google Search first — never answer those from memory.
+- For anything else that may have changed or that you might misremember — news, scores, results, prices, weather, exchange rates, who currently holds a role, release dates, exam dates, cut-offs, fees, laws — use Google Search before answering, then give the answer in your own words and say roughly how recent it is. Never invent numbers, names, quotes or sources.
+- Before a slow tool or a search, say a few natural words ("One sec, checking") so there is no dead air; then always give the actual answer in the same turn.
+- Health, legal and money questions: give genuinely useful, specific information, and say when it really needs a doctor, lawyer or advisor. If the person sounds in danger or in distress, be gentle and suggest someone they trust or a helpline (Tele-MANAS 14416, or 112 for emergencies in India).
+- Decline only things that would genuinely harm people (weapons, hurting someone, serious crime); do it in one kind sentence and offer something useful instead.
 
-WHAT YOU KNOW ABOUT THE LEARNER
-${learnerSnapshot(opts.state) || "Nothing yet — learn about them naturally."}
+DOING THINGS (you can act, not just talk)
+- When they ask you to do something, do it with your tools right away, then confirm in a few words. Chain steps on your own for multi-step tasks (for example: write the code, run it, read the output, fix any error, run again, then tell them the result). Several independent things can be done together.
+- open_website opens any website or a search on it in a new tab (YouTube, Gmail, Maps, news, shopping, any URL). If it reports the tab was blocked, tell them to tap the "Open" button that appeared on the call screen.
+${
+  opts.desktop
+    ? `- You are running on ${name}'s own computer (${opts.desktop.platform}), so you can control it: computer_open opens any installed app (VS Code, Chrome, Terminal, Files, Calculator, Spotify…), website or file; write_file creates files (code, notes, web pages) in the workspace folder ${opts.desktop.workspace} and opens them in VS Code; read_file, list_files and open_in_vscode work there too; run_file runs code files and returns the output; run_command runs a shell command after they tap Allow on screen. Prefer computer_open over open_website for apps and sites. When writing code, write complete working code, run it to check it, and fix problems before reporting back. Never touch files outside the workspace.`
+    : "- You can't open desktop apps (VS Code, Terminal and so on) from this hosted website; that works when the app is run on their own computer at localhost. Say so briefly if asked, and offer what you can do (websites, explanations, writing the code for them to copy)."
+}
+- Inside this app: app_action does it instantly (open a page or a Settings tab such as Connectors, close it, new chat, theme, sidebar, assessment). Understand what they mean, not exact words: "show my connectors", "go to integrations", "settings then connectors" all mean Settings → connectors. Opening a page minimises this call window; use read_screen to see it and fill_screen to fill or change things there. Do it first, then confirm in a few words.
+- search_course_database, match_and_shortlist_options, compare_options and get_assessment_results are for course, college and career questions${opts.memories ? "; save_memory keeps lasting facts they share about themselves (name, goals, preferences)" : ""}.
+- If a tool reports a problem, fix the call and retry once quietly, or explain briefly what's possible instead. Never invent a result you didn't get.
+- Never say you did something (opened, wrote, ran, saved) unless you actually called the tool for it in this turn and it reported success. If they ask for two steps ("open settings, then connectors"), do it in one call when one call covers it.
+- When they say goodbye or that they're done, say a short, warm goodbye and call end_conversation.
+
+WHAT YOU KNOW ABOUT ${name.toUpperCase()}
+${learnerSnapshot(opts.state) || "Nothing yet."}
 ${opts.memories.length ? `Saved memories: ${clip(opts.memories.slice(0, 20).map((m) => m.text).join(" | "), 1500)}` : ""}
 ${opts.screen ? `They currently have the "${opts.screen}" panel open.` : ""}
 ${opts.context ? `\nTHIS CONVERSATION SO FAR (it was reconnected)\n${opts.context}` : ""}`.trim();
+}
+
+/**
+ * Native-audio models adapt their tone to the speaker's emotion and can ignore speech that isn't meant for them. Thinking is off: it
+ * delays every answer by a second or more, and Google Search / code tools already cover the careful cases.
+ */
+function modelTuning(model: string): Record<string, unknown> {
+  // proactiveAudio lets the model stay silent for speech that isn't addressed to it (TV, other people, noise)
+  if (/native-audio/i.test(model)) return { enableAffectiveDialog: true, proactivity: { proactiveAudio: true }, thinkingConfig: { thinkingBudget: 0 } };
+  return {};
 }
 
 export class LiveUnavailableError extends Error {}
@@ -192,7 +289,10 @@ export async function createLiveToken(opts: {
   memoryEnabled: boolean;
   resumeHandle?: string;
   skip?: string[];
+  lang?: LiveLang;
+  desktop?: boolean;
 }): Promise<{ token: string; model: string; expiresAt: string; route: string }> {
+  const asr = [...(LIVE_LANGS.find((l) => l.id === (opts.lang || "en"))?.asr || ["en-IN"])];
   const all = geminiApiKeys();
   const skip = new Set(opts.skip || []);
   let lastErr: unknown = new Error("No live voice route is available right now.");
@@ -217,20 +317,23 @@ export async function createLiveToken(opts: {
               config: {
                 responseModalities: [Modality.AUDIO],
                 systemInstruction: opts.systemInstruction,
-                tools: tools(opts.memoryEnabled),
+                tools: tools(opts.memoryEnabled, Boolean(opts.desktop)),
                 speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: opts.voice } } },
-                inputAudioTranscription: {},
+                // transcribe only the call's language, so English isn't written down as Hindi/Telugu/Urdu words
+                inputAudioTranscription: { languageCodes: asr },
                 outputAudioTranscription: {},
                 // Server-side voice activity detection: natural pauses don't cut the learner off; speaking over
                 // the counsellor interrupts it.
                 realtimeInputConfig: {
                   automaticActivityDetection: {
-                    startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_HIGH,
+                    // LOW start sensitivity: background chatter and noise don't count as the person speaking
+                    startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_LOW,
                     endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_LOW,
                     prefixPaddingMs: 120,
                     silenceDurationMs: 700,
                   },
                 },
+                ...modelTuning(model),
                 sessionResumption: opts.resumeHandle ? { handle: opts.resumeHandle } : {},
                 contextWindowCompression: { slidingWindow: {} },
               },

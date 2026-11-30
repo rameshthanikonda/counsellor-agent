@@ -6,7 +6,8 @@ import { listMemories } from "@/lib/server/store";
 import { captureServerError } from "@/lib/server/errors";
 import { cleanState } from "@/lib/server/agent/orchestrator";
 import { conversationContext, createLiveToken, LiveTurnSchema, LiveUnavailableError, liveSystemPrompt } from "@/lib/server/live";
-import { DEFAULT_LIVE_VOICE, isLiveVoice } from "@/lib/live-voices";
+import { DEFAULT_LIVE_VOICE, isLiveLang, isLiveVoice } from "@/lib/live-voices";
+import { desktopEnabled, WORKSPACE } from "@/lib/server/desktop";
 
 export const maxDuration = 30;
 
@@ -19,6 +20,7 @@ const StartSchema = z.object({
   screen: z.string().max(80).optional().catch(undefined),
   memoryEnabled: z.boolean().optional().catch(undefined),
   skip: z.array(z.string().max(160)).max(12).optional().catch(undefined),
+  lang: z.string().max(5).optional().catch(undefined),
 });
 const EndSchema = z.object({
   action: z.literal("end"),
@@ -59,7 +61,11 @@ export async function POST(req: NextRequest) {
     const memoryEnabled = body.memoryEnabled !== false;
     const memories = memoryEnabled ? await listMemories(ownerId).catch(() => []) : [];
     const context = !body.resumeHandle && body.history?.length ? await conversationContext(body.history) : "";
+    const lang = isLiveLang(body.lang) ? body.lang : "en";
+    const desktop = desktopEnabled(req.headers.get("host"));
     const systemInstruction = liveSystemPrompt({
+      lang,
+      desktop: desktop ? { workspace: WORKSPACE, platform: process.platform === "linux" ? "Linux" : process.platform === "darwin" ? "macOS" : "Windows" } : null,
       firstName: (user.name || "").split(" ")[0] || undefined,
       state: cleanState(body.sessionState),
       memories,
@@ -67,9 +73,9 @@ export async function POST(req: NextRequest) {
       context,
     });
     const voice = isLiveVoice(body.voice) ? body.voice : DEFAULT_LIVE_VOICE;
-    const t = await createLiveToken({ voice, systemInstruction, memoryEnabled, resumeHandle: body.resumeHandle, skip: body.skip });
-    void logUserActivity(user.id, "voice_live_start", { model: t.model, skipped: body.skip?.length || 0, voice, resumed: Boolean(body.resumeHandle), restored: Boolean(context) });
-    return NextResponse.json({ token: t.token, model: t.model, route: t.route, expiresAt: t.expiresAt, voice }, { headers: { "Cache-Control": "no-store" } });
+    const t = await createLiveToken({ voice, systemInstruction, memoryEnabled, resumeHandle: body.resumeHandle, skip: body.skip, lang, desktop });
+    void logUserActivity(user.id, "voice_live_start", { model: t.model, skipped: body.skip?.length || 0, voice, lang, desktop, resumed: Boolean(body.resumeHandle), restored: Boolean(context) });
+    return NextResponse.json({ token: t.token, model: t.model, route: t.route, expiresAt: t.expiresAt, voice, lang, desktop }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     if (!(e instanceof LiveUnavailableError)) captureServerError(e, "/api/live/session", user.id);
     return NextResponse.json(

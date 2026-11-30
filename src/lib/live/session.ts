@@ -2,7 +2,7 @@
 
 import type { LiveServerMessage, Session } from "@google/genai";
 import { MicCapture, MicPermissionError, Player } from "./audio";
-import { LiveTurn, LiveVoiceId } from "../live-voices";
+import { LiveLang, LiveTurn, LiveVoiceId } from "../live-voices";
 
 /**
  * One continuous live voice conversation.
@@ -40,6 +40,14 @@ const GOODBYE_USER = /\b(bye|goodbye|good night|see you|that'?s all|i'?m done|ta
 const GOODBYE_AI = /\b(bye|goodbye|take care|see you|good night|talk soon)\b/i;
 const uid = () => Math.random().toString(36).slice(2, 10);
 
+/** Every conversation that is still alive in this tab. Closing the call ends all of them, so no voice can
+ *  ever keep playing after the window is gone (a late connect, a double start, a navigation). */
+const ALIVE = new Set<LiveConversation>();
+export function endAllLiveConversations(reason = "closed") {
+  for (const c of [...ALIVE]) c.end(reason);
+}
+if (typeof window !== "undefined") window.addEventListener("pagehide", () => endAllLiveConversations("closed"));
+
 export class LiveConversation {
   state: LiveState = "idle";
   turns: LiveTurn[] = [];
@@ -59,6 +67,7 @@ export class LiveConversation {
   /** setup finished on the current connection */
   private ready = false;
   private voice: LiveVoiceId;
+  private lang: LiveLang;
   private closing = false;
   private connecting = false;
   private greeted = false;
@@ -76,9 +85,10 @@ export class LiveConversation {
 
   constructor(
     private cb: LiveCallbacks,
-    opts: { voice: LiveVoiceId; history?: LiveTurn[] }
+    opts: { voice: LiveVoiceId; lang?: LiveLang; history?: LiveTurn[] }
   ) {
     this.voice = opts.voice;
+    this.lang = opts.lang || "en";
     if (opts.history?.length) {
       this.turns = opts.history.slice(-200);
       this.greeted = true;
@@ -97,9 +107,12 @@ export class LiveConversation {
 
   /** Start: microphone permission, audio graph, then the live connection. Must be called from a user gesture. */
   async start() {
+    for (const other of [...ALIVE]) if (other !== this) other.end("restart");
+    ALIVE.add(this);
     this.closing = false;
     this.set("connecting");
     this.cb.onError(null);
+    let mic: MicCapture | null = null;
     try {
       const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AC({ latencyHint: "interactive" });
@@ -112,14 +125,23 @@ export class LiveConversation {
         if (this.closing) return;
         if (this.state === "speaking") this.set(this.pendingTools.size ? "processing" : "listening");
       };
-      this.mic = new MicCapture({
+      mic = this.mic = new MicCapture({
         onChunk: (b64) => this.sendAudio(b64),
         onLevel: (l) => this.cb.onMicLevel?.(l),
         onSpeech: (s) => this.onLocalSpeech(s),
         outputLevel: () => this.player?.level() ?? 0,
       });
-      await this.mic.start(this.ctx);
+      await mic.start(this.ctx);
+      if (this.closing) {
+        // closed while the microphone prompt was open: release the mic we just got
+        mic.stop();
+        return;
+      }
     } catch (e) {
+      if (this.closing) {
+        mic?.stop();
+        return;
+      }
       console.warn("[live] audio start failed:", e);
       this.fail(e instanceof MicPermissionError ? e.message : "Audio couldn't start on this device. Please try again.");
       return;
@@ -132,8 +154,10 @@ export class LiveConversation {
         if (this.closing) return;
         const idle = Date.now() - this.lastActivity;
         if (idle > SILENCE_END_MS) this.end("No one spoke for a while, so the conversation was ended.");
+        // nothing came back for a turn that looked finished (e.g. it was only noise): go back to listening
+        else if (this.state === "processing" && !this.pendingTools.size && !this.player?.playing && idle > 9000) this.set("listening");
         else if (Date.now() - this.startedAt > MAX_SESSION_MS) this.end("The conversation reached its 90-minute limit.");
-      }, 15_000)
+      }, 3000)
     );
     try {
       if (localStorage.getItem("liveDebug") === "1") (window as unknown as { __liveConv: LiveConversation }).__liveConv = this;
@@ -151,6 +175,7 @@ export class LiveConversation {
       body: JSON.stringify({
         action: "start",
         voice: this.voice,
+        lang: this.lang,
         resumeHandle: this.handle || undefined,
         skip: this.skipRoutes.length ? this.skipRoutes : undefined,
         history: this.handle ? undefined : this.turns.filter((t) => t.text.trim()).slice(-80).map((t) => ({ role: t.role, text: t.text.slice(0, 2000) })),
@@ -217,7 +242,7 @@ export class LiveConversation {
         this.greeted = true;
         this.set("processing");
         session.sendClientContent({
-          turns: [{ role: "user", parts: [{ text: "(The learner just opened a live voice conversation. Greet them warmly and briefly, by first name if you know it, and invite them to talk. One or two short sentences.)" }] }],
+          turns: [{ role: "user", parts: [{ text: "(The learner just opened a live voice conversation. Greet them warmly and briefly, by first name if you know it, and let them know they can ask you anything at all. Do not mention careers, studies or the app. One or two short sentences.)" }] }],
           turnComplete: true,
         });
       } else if (!this.player?.playing) {
@@ -238,7 +263,9 @@ export class LiveConversation {
 
   /** Quota refusals are per model: skip this route next time so the conversation moves to another model/key. */
   private noteRefusal(reason: string, code?: number) {
-    if (this.route && (code === 1011 || /quota|exceeded|exhaust|resource|rate/i.test(reason))) {
+    const c = code ?? Number(/\(code (\d{4})\)/.exec(reason)?.[1] || 0);
+    // 1011 = quota for this model; 1007 = this model rejects part of the config → both mean "use another route"
+    if (this.route && (c === 1011 || c === 1007 || /quota|exceeded|exhaust|resource|rate|not supported/i.test(reason))) {
       if (!this.skipRoutes.includes(this.route)) this.skipRoutes.push(this.route);
       this.handle = null;
       this.retry = Math.max(0, this.retry - 1); // switching model isn't a failing connection
@@ -390,8 +417,9 @@ export class LiveConversation {
     }
     if (sc.turnComplete) {
       // Backup for the end_conversation tool: the learner said goodbye and the counsellor said goodbye back.
-      const lastUser = [...this.turns].reverse().find((t) => t.role === "user");
-      if (this.aiTurn && lastUser && GOODBYE_USER.test(lastUser.text) && GOODBYE_AI.test(this.aiTurn.text)) this.endAfterSpeech();
+      // (the last two things they said, within the last 30 s: "that's all for now" … "thanks, bye")
+      const recentUser = this.turns.filter((t) => t.role === "user" && Date.now() - t.at < 30_000).slice(-2);
+      if (this.aiTurn && recentUser.some((t) => GOODBYE_USER.test(t.text)) && GOODBYE_AI.test(this.aiTurn.text)) this.endAfterSpeech();
       this.aiTurn = null;
       this.userTurn = null;
       this.lastActivity = Date.now();
@@ -409,7 +437,9 @@ export class LiveConversation {
         try {
           response = await Promise.race([
             this.cb.runTool(c.name || "", c.args || {}),
-            new Promise<Record<string, unknown>>((r) => setTimeout(() => r({ status: "timeout", note: "That took too long; answer from what you know." }), 35_000)),
+            new Promise<Record<string, unknown>>((r) =>
+              setTimeout(() => r({ status: "timeout", note: "That took too long; tell them briefly and offer another way." }), /^run_/.test(c.name || "") ? 150_000 : 45_000)
+            ),
           ]);
         } catch {
           response = { status: "error", note: "That action failed; tell the learner briefly." };
@@ -477,6 +507,17 @@ export class LiveConversation {
     }
   }
 
+  /** Switch the call language: reconnects with the conversation so far. */
+  setLang(l: LiveLang) {
+    if (l === this.lang) return;
+    this.lang = l;
+    this.handle = null; // the language lives in the session config, so start a fresh session with the transcript
+    if (this.state !== "idle" && this.state !== "ended" && this.state !== "error") {
+      this.player?.flush();
+      this.reconnect("language change");
+    }
+  }
+
   /** Learner pressed the avatar / "stop talking": cut the current answer. */
   interrupt() {
     if (!this.player?.playing) return;
@@ -517,6 +558,7 @@ export class LiveConversation {
 
   private teardown() {
     this.closing = true;
+    ALIVE.delete(this);
     this.generation++;
     this.timers.forEach(clearInterval);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
@@ -532,7 +574,7 @@ export class LiveConversation {
     } catch {
       // ignore
     }
-    this.player?.flush();
+    this.player?.kill();
     this.mic?.stop();
     this.mic = null;
     const ctx = this.ctx;
