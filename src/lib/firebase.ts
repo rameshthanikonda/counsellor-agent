@@ -63,7 +63,7 @@ export async function signInWithGooglePopup(): Promise<{
       await signInWithRedirect(auth, provider);
       return null;
     }
-    throw new Error(fbError?.message || "Firebase Google sign-in failed.");
+    throw new Error(friendlyGoogleError(fbError?.code, fbError?.message));
   }
 }
 
@@ -105,7 +105,29 @@ export async function consumeFirebaseRedirectResult(): Promise<{
         // Ignore credential extraction error
       }
     }
-    throw new Error(fbError?.message || "Firebase Google sign-in failed.");
+    throw new Error(friendlyGoogleError(fbError?.code, fbError?.message));
+  }
+}
+
+/** Plain-English messages for Google sign-in problems (never a raw Firebase code). */
+export function friendlyGoogleError(code?: string, message?: string): string {
+  switch (code) {
+    case "auth/unauthorized-domain":
+      return "Google sign-in isn't enabled for this website address yet. Please log in with your email and password below for now.";
+    case "auth/popup-closed-by-user":
+    case "auth/cancelled-popup-request":
+    case "auth/user-cancelled":
+      return "Google sign-in was closed before it finished. Please try again.";
+    case "auth/network-request-failed":
+      return "Couldn't reach Google. Check your internet connection and try again.";
+    case "auth/operation-not-allowed":
+      return "Google sign-in is switched off for this app. Please log in with your email and password below.";
+    case "auth/too-many-requests":
+      return "Too many sign-in attempts. Please wait a minute and try again.";
+    default:
+      return message && !/firebase|auth\//i.test(message)
+        ? message
+        : "Google sign-in didn't work this time. Please try again, or log in with your email and password below.";
   }
 }
 
