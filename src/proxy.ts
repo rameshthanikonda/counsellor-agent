@@ -27,7 +27,7 @@ function csp(dev: boolean) {
     "img-src 'self' data: blob: https://*.googleusercontent.com",
     "media-src 'self' blob: data:",
     "font-src 'self' data:",
-    `connect-src 'self' ${firebase} https://identitytoolkit.googleapis.com https://securetoken.googleapis.com${dev ? " ws: wss:" : ""}`,
+    `connect-src 'self' ${firebase} https://identitytoolkit.googleapis.com https://securetoken.googleapis.com wss://generativelanguage.googleapis.com${dev ? " ws: wss:" : ""}`,
     "frame-src https://*.firebaseapp.com https://accounts.google.com",
     "object-src 'none'",
     "base-uri 'self'",

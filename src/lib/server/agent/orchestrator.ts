@@ -95,7 +95,7 @@ const TURN_BUDGET_MS = 58_000;
 const QUICK_BUDGET_MS = 20_000;
 const MAX_TOOL_ROUNDS = 6;
 
-function cleanState(s: unknown): SessionState {
+export function cleanState(s: unknown): SessionState {
   const st = (s && typeof s === "object" ? s : {}) as Partial<SessionState>;
   return {
     stage: STAGES.includes(st.stage as WorkflowStage) ? (st.stage as WorkflowStage) : "LEARNER",

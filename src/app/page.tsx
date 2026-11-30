@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import RichAnswer from "@/components/RichAnswer";
 import {
   ArrowUp,
@@ -56,6 +56,7 @@ import Sidebar, { SavedSession } from "@/components/Sidebar";
 import { getBestHumanFemaleVoices } from "@/lib/voice-reader";
 import { useVoiceReader } from "@/lib/use-voice-reader";
 import VoiceMode from "@/components/VoiceMode";
+import LiveAgent from "@/components/live/LiveAgent";
 import { applyScreenSteps, captureScreen } from "@/lib/screen-context";
 // Password reset is disabled for now (see src/components/ForgotPassword.tsx):
 // import ForgotPassword from "@/components/ForgotPassword";
@@ -224,6 +225,7 @@ export default function CareerCounsellorPage() {
   const [isListening, setIsListening] = useState(false);
   /** Hands-free voice conversation (signed-in learners only). */
   const [voiceOpen, setVoiceOpen] = useState(false);
+  const [classicVoice, setClassicVoice] = useState(false);
 
   const [apiKey, setApiKey] = useState("");
   const [showKeyModal, setShowKeyModal] = useState(false);
@@ -1473,7 +1475,10 @@ export default function CareerCounsellorPage() {
 
   // Logging out ends a voice conversation; logging in clears the "log in to use voice" notice.
   useEffect(() => {
-    if (!isSignedInUser) setVoiceOpen(false);
+    if (!isSignedInUser) {
+      setVoiceOpen(false);
+      setClassicVoice(false);
+    }
     else setErrorBanner((prev) => (prev?.startsWith("Voice mode") ? null : prev));
   }, [isSignedInUser]);
 
@@ -1508,6 +1513,11 @@ export default function CareerCounsellorPage() {
   useEffect(() => {
     runUiActionsRef.current = runUiActions;
   });
+  // Live voice reads the learner's state / screen and drives the app through these stable callbacks.
+  const getLiveSessionState = useCallback(() => sessionStateRef.current, []);
+  const getLiveScreenName = useCallback(() => screenNameRef.current, []);
+  const getLiveScreen = useCallback(() => captureScreen(screenNameRef.current), []);
+  const runLiveUiActions = useCallback((actions: UiAction[]) => runUiActionsRef.current(actions), []);
   useEffect(() => {
     const names: Record<string, string> = {
       progress: "Journey",
@@ -2639,9 +2649,26 @@ export default function CareerCounsellorPage() {
         </div>
       )}
 
-      {voiceOpen && isSignedInUser && (
-        <VoiceMode
+      {voiceOpen && isSignedInUser && !classicVoice && (
+        <LiveAgent
+          userKey={authUser?.id || "me"}
+          firstName={(authUser?.name || "").split(" ")[0] || undefined}
           onClose={() => setVoiceOpen(false)}
+          getSessionState={getLiveSessionState}
+          getScreenName={getLiveScreenName}
+          getScreen={getLiveScreen}
+          onUiActions={runLiveUiActions}
+          memoryEnabled={memoryEnabled}
+          onClassicVoice={() => setClassicVoice(true)}
+        />
+      )}
+
+      {voiceOpen && isSignedInUser && classicVoice && (
+        <VoiceMode
+          onClose={() => {
+            setVoiceOpen(false);
+            setClassicVoice(false);
+          }}
           onAsk={askByVoice}
           onCancel={() => abortControllerRef.current?.abort()}
           onCommand={runVoiceCommand}
