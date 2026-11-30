@@ -218,3 +218,90 @@ body {
 .prose-chat tr:last-child td { border-bottom: 0; }
 .prose-chat th { background-color: var(--color-zinc-900); font-weight: 600; color: var(--color-zinc-100); white-space: nowrap; }
 .prose-chat td { color: var(--color-zinc-200); }
+
+/* ---------- Voice mode orb (VoiceMode.tsx) ---------- */
+.vm-orb { --vm-level: 0; }
+.vm-core,
+.vm-sheen,
+.vm-ripple {
+  position: absolute;
+  inset: 12%;
+  border-radius: 9999px;
+}
+.vm-core {
+  background:
+    radial-gradient(circle at 32% 28%, var(--color-emerald-100) 0%, transparent 38%),
+    radial-gradient(circle at 70% 75%, var(--color-emerald-800) 0%, transparent 55%),
+    radial-gradient(circle at 50% 50%, var(--color-emerald-500) 0%, var(--color-emerald-600) 55%, var(--color-emerald-700) 100%);
+  box-shadow:
+    0 0 calc(30px + var(--vm-level) * 70px) color-mix(in srgb, var(--color-emerald-500) 35%, transparent),
+    inset 0 -14px 40px color-mix(in srgb, var(--color-black) 28%, transparent);
+  transform: scale(calc(0.92 + var(--vm-level) * 0.22));
+  transition: transform 90ms linear;
+  animation: vmBreathe 4.5s ease-in-out infinite;
+}
+.vm-sheen {
+  background: conic-gradient(from 0deg, transparent 0deg, color-mix(in srgb, var(--color-white) 18%, transparent) 60deg, transparent 140deg, transparent 360deg);
+  mix-blend-mode: overlay;
+  transform: scale(calc(0.92 + var(--vm-level) * 0.22));
+  animation: vmSpin 7s linear infinite;
+  opacity: 0.8;
+}
+.vm-ripple {
+  border: 1.5px solid color-mix(in srgb, var(--color-emerald-500) 45%, transparent);
+  opacity: 0;
+}
+[data-phase="listening"] .vm-ripple,
+[data-phase="speaking"] .vm-ripple {
+  animation: vmRipple 2.4s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+}
+[data-phase="listening"] .vm-ripple-2,
+[data-phase="speaking"] .vm-ripple-2 {
+  animation-delay: 1.2s;
+}
+[data-phase="thinking"] .vm-sheen { animation-duration: 1.6s; opacity: 1; }
+[data-phase="thinking"] .vm-core { animation: vmBreathe 1.6s ease-in-out infinite; }
+[data-phase="paused"] .vm-core,
+[data-phase="error"] .vm-core,
+[data-phase="unsupported"] .vm-core { filter: grayscale(1) brightness(0.6); animation: none; }
+[data-phase="paused"] .vm-sheen,
+[data-phase="error"] .vm-sheen,
+[data-phase="unsupported"] .vm-sheen { animation: none; opacity: 0.3; }
+.vm-orb-wrap:focus-visible { box-shadow: 0 0 0 3px var(--color-zinc-500); }
+
+.vm-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--color-red-500, #ef4444);
+  animation: pulseRing 1.4s ease-out infinite;
+}
+.vm-dots { display: inline-flex; gap: 3px; }
+.vm-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: vmDot 1.2s ease-in-out infinite;
+}
+.vm-dots i:nth-child(2) { animation-delay: 0.15s; }
+.vm-dots i:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes vmBreathe {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.12); }
+}
+@keyframes vmSpin {
+  to { rotate: 360deg; }
+}
+@keyframes vmRipple {
+  0% { opacity: 0.55; scale: 1; }
+  100% { opacity: 0; scale: calc(1.35 + var(--vm-level) * 0.4); }
+}
+@keyframes vmDot {
+  0%, 80%, 100% { opacity: 0.25; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(-3px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vm-core, .vm-sheen, .vm-ripple, .vm-dot, .vm-dots i { animation: none !important; }
+}

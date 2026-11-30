@@ -47,6 +47,7 @@ The agent plans its own steps, uses tools, reads documents, researches official 
 | 23 | **Works with any Gemini key** | Replace `GEMINI_API_KEY` in `.env.local` and it takes effect on the next message — no restart. The agent asks Google which models the new key can use and picks them automatically. | Live `.env.local` reload, per-key model discovery and cooldowns |
 | 24 | **Dark and light mode** | Sun/moon button in the header, or Settings → General → Appearance (Dark, Light, System). Remembered on the device, with no flash on load. | Theme tokens; same monochrome design inverted |
 | 25 | **Privacy for guests** | Without login nothing is stored on the server, and nothing is kept on the device after the tab is closed. The guest's chat survives page reloads (kept only in that browser tab) and is deleted automatically when the tab closes. No memory, logs, follow-ups or reviews are stored. Guests get **5 free questions**; the 6th asks them (politely) to log in. Logged-in learners' work is saved. | Per-tab `sessionStorage` for guests, server checks on every data route, counter-only guest limit |
+| 26 | **Voice mode (hands-free, like ChatGPT voice)** | Logged-in learners press **Voice** next to the message box and simply talk, in English. Questions are answered aloud (the full answer also appears in the chat). The voice also controls the website: *"new chat"*, *"open journey"*, *"open follow-ups"*, *"open settings"*, *"start the assessment"*, *"build my plan"*, *"create my report"*, *"switch to light mode"*, *"open the sidebar"*, *"go back to my previous chat"*, *"close this"*, *"repeat"*, *"stop"*, *"help"*, *"goodbye"*. An animated orb reacts to the learner's voice while listening and pulses while speaking; after a command it shrinks to a small pill so the opened page stays visible. Tap the orb to interrupt, mute or end at any time. | Built from scratch on the browser's own speech engines (no API cost for listening, speaking or commands); one normal chat request per question |
 
 The agent has **16 tools**: `update_learner_profile`, `save_memory`, `start_psychometric_assessment`, `get_assessment_results`, `search_course_database`, `match_and_shortlist_options`, `compare_options`, `build_12_month_plan`, `record_progress_review`, `generate_counselling_report`, `run_career_skill` (scholarships, skill gap, exam planner), `search_web_evidence`, `deep_research`, `browse_page`, `open_for_learner` and `schedule_automation`.
 
@@ -113,7 +114,8 @@ Before the demo:
 | 14 | **Journey and Scenario Lab** | Open **Journey**, then **Scenario Lab**: switch PCB → PCM. | "One view of where she is, and instant what-if planning." |
 | 15 | **Light / dark mode** | Click the sun/moon icon in the header. | "Dark or light, the same calm design. It follows the device setting too." |
 | 16 | **Guest privacy** | Open a private window, ask 5 questions, then a 6th. | "Without login nothing is saved on our servers; a guest's chat survives a reload but disappears when the tab is closed. Guests get 5 free questions. Logging in keeps their work." |
-| 17 | **Under the hood** | Settings → **Insights**. Then run `npm run eval`. | "Every turn is traced, and the agent is tested on 20 scenarios, including red-team attacks." |
+| 17 | **Voice mode** | Log in, press **Voice** (next to the send button), allow the microphone. Say "open journey", then "close this", "switch to light mode", then ask "what does a data analyst do?" and finally "goodbye". | "Learners can talk to their counsellor hands-free and drive the whole site by voice — listening and commands run in the browser, so it costs nothing extra." |
+| 18 | **Under the hood** | Settings → **Insights**. Then run `npm run eval`. | "Every turn is traced, and the agent is tested on 20 scenarios, including red-team attacks." |
 
 If the AI quota runs out mid-demo, the agent switches models or waits a few seconds. For longer outages, Limited mode keeps the assessment, compare, plan and report working. **Log in before the demo** (any email + an 8-character password creates an account) so follow-ups, memory and counsellor review are available.
 
@@ -160,10 +162,11 @@ Every file is validated on load. A bad edit keeps the last good version.
 |---|---|---|
 | TypeScript | `npm run typecheck` | 0 errors |
 | Lint | `npm run lint` | 0 errors, 0 warnings |
-| Unit tests | `npm test` | **12/12** (schedules, notifications, read-aloud text) |
+| Unit tests | `npm test` | **16/16** (schedules, notifications, read-aloud text, voice commands) |
 | Agent evaluation (20 scenarios + guest limit) | `npm run eval` | see `evals/reports/` — latest run in REPORT.md §6 |
 | Browser end-to-end (Selenium), **on Supabase** | assessment → shortlist → compare → plan → report → counsellor approval → learner notified → mobile | **17/17 steps**, 0 JS errors |
-| Browser: guest privacy, limit, theme, recovery | old guest data purged; guest chat not stored; 6th question → login; light mode; 2 network failures recovered silently; all failed → calm answer + Retry; mobile | **14/14** |
+| Browser: voice mode (Chrome, scripted microphone) | guest → asked to log in; greeting; English (en-IN); open journey / settings / close / light + dark / new chat / previous chat / help / repeat by voice; commands make **0** API calls; a question makes exactly **1** chat request and is spoken back (2.1 s); mute, unmute, silence, expand, goodbye, end; unsupported browser → clear message; mobile layout | **32/32**, 0 console errors |
+| Browser: guest privacy, limit, theme, recovery | old guest data purged; guest chat kept only in the tab; 6th question → login; light mode; 2 network failures recovered silently; all failed → calm answer + Retry; mobile | **14/14** |
 | Speed (signed in, 6 everyday questions) | what is NEET, profile intake, B.Pharm vs Nursing, JEE dates (web), study tips, 2+2 | **1.6 – 6.6 s** each (was up to 42 s) |
 | Browser: document upload, follow-ups | upload a photo → card; turn on → send now → continue in chat | Pass |
 | Security: web reader | 9 internal/attack URLs (localhost, 127.0.0.1, ::1, 10.x, cloud metadata, hex IP, file://, credentials, odd ports) | All blocked; public page read |
@@ -203,6 +206,7 @@ git push -u origin main
 - The psychometric instrument is an indicative in-house profiler, not a licensed clinical tool. A licensed instrument can be plugged into `/data`.
 - Rate limits and login lockouts are per server instance. Use Redis when running several instances.
 - Follow-ups run while the app is open, and hourly in the background only when `CRON_SECRET` and a scheduler are configured.
+- Voice mode works in Chrome, Edge and Safari (Firefox has no built-in speech recognition) and needs microphone permission. It was tested with a scripted microphone in Chrome; give it a real spoken run-through on the demo laptop before presenting.
 
 ## 10. Troubleshooting — small issues and how to fix them
 
@@ -221,4 +225,9 @@ None of these show an error to the learner; they are what you may notice as the 
 | `Invalid API key` from Supabase after changing Supabase keys | `NEXT_PUBLIC_*` values are built into the app. | Run `npm run build` again, then `npm start`. |
 | A Supabase table is missing | Schema not applied to a new project. | `npm run db:setup` (needs `SUPABASE_ACCESS_TOKEN` or `SUPABASE_DB_URL`). |
 | `Port 3000 already in use` on `npm start` | An older server is still running. | `kill $(pgrep next-server)` then `npm start`. |
+| **Voice** button asks to log in | Voice mode is for logged-in learners only. | Log in, then press **Voice** again. |
+| Voice mode says "Voice mode needs … Chrome, Edge or Safari" | Firefox has no built-in speech recognition. | Use Google Chrome, Microsoft Edge or Safari. Typing still works everywhere. |
+| Voice mode says the microphone is blocked | The browser's microphone permission was denied. | Click the lock/mic icon in the address bar → allow the microphone → press **Try again**. Voice needs `https://` or `localhost`. |
+| Voice mode says it needs an internet connection | Chrome's speech recognition runs on Google's servers. | Check the connection, then press **Try again**. |
+| Voice mode shows **Paused** after a while | It stops listening after 2 minutes of silence, to save the microphone and battery. | Tap the orb or the mic button to continue. |
 | Old chats vanished after logging out, or a guest's chat vanished after closing the tab | By design: a guest's chat lives only in that browser tab (it survives reloads, not closing). | Log in to keep chats permanently — saved chats come back on every login. |

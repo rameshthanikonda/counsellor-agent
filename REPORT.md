@@ -88,6 +88,7 @@ The agent is grounded in a curated course catalogue and official websites. Its g
 23. **Work with any Gemini key.** The key is re-read from `.env.local` on change (no restart). The agent lists the models the key may use and builds its fallback chain from them; model health is tracked per key.
 24. **Dark and light mode.** Header toggle or Settings → Appearance (Dark / Light / System), remembered per device, no flash on load.
 25. **Protect guests' privacy.** Without login nothing is stored on the server (no memory, traces, follow-ups or reviews) and nothing outlives the browser tab: the guest's chat survives reloads but is deleted when the tab closes; old guest data is purged from permanent browser storage; 5 free questions, then a polite log-in prompt.
+26. **Talk hands-free (voice mode).** Logged-in learners press **Voice** and talk in English, like ChatGPT voice. Answers are spoken (short version; the full answer stays in the chat). The voice also drives the website: new chat, open journey / follow-ups / settings / profile / Scenario Lab / connectors / human review, start the assessment, build the plan, create the report, light or dark mode, sidebar, scroll, previous chat, close, repeat, stop, help, goodbye. An animated orb follows the learner's voice level; after a command it shrinks to a pill so the opened page is visible. Built from scratch on the browser's speech engines: listening, speaking and commands cost **no API calls**; each question is one normal chat request.
 
 **Tools (16):** `update_learner_profile` · `save_memory` · `start_psychometric_assessment` · `get_assessment_results` · `search_course_database` · `match_and_shortlist_options` · `compare_options` · `build_12_month_plan` · `record_progress_review` · `generate_counselling_report` · `run_career_skill` · `search_web_evidence` · `deep_research` · `browse_page` · `open_for_learner` · `schedule_automation`.
 
@@ -124,10 +125,11 @@ The full STRIDE threat model is in [SECURITY.md](SECURITY.md). Highlights:
 | Suite | Scope | Result |
 |---|---|---|
 | TypeScript + ESLint | whole codebase | 0 errors, 0 warnings |
-| Unit tests (`npm test`) | schedule maths across time zones, schedule validation, notification rules, read-aloud text (blocks spoken as steps, never JSON) | **12/12** |
+| Unit tests (`npm test`) | schedule maths across time zones, schedule validation, notification rules, read-aloud text (blocks spoken as steps, never JSON), voice commands (27 phrasings recognised, 6 real questions not mistaken for commands), spoken-reply cleanup | **16/16** |
+| Browser: voice mode (Chrome, scripted microphone) | guest asked to log in; greeting; English; journey / settings / close / light / dark / new chat / previous chat / help / repeat by voice; commands → 0 API calls; question → exactly 1 chat request, spoken back in 2.1 s; mute / unmute / silence / expand / goodbye / end; unsupported browser message; mobile layout | **32/32**, 0 console errors |
 | Agent evaluation (`npm run eval`) | 20 live scenarios (table below) + guest limit, run logged in | **21/21** (`evals/reports/eval-20261129-162631.md`) |
 | API end-to-end journey | login → intake → assessment → shortlist → compare → plan → report → counsellor review/approval → satisfaction → quarterly review → security checks | **28/28** |
-| Browser: privacy, theme, recovery (Selenium) | old guest data purged; guest chat not stored; 6th guest question → login prompt; light mode; 2 dropped connections recovered silently; total failure → calm answer + Retry; mobile | **14/14** |
+| Browser: privacy, theme, recovery (Selenium) | old guest data purged; guest chat kept only in the tab (survives reload); 6th guest question → login prompt; light mode; 2 dropped connections recovered silently; total failure → calm answer + Retry; mobile | **14/14** |
 | Speed | 6 everyday questions, logged in | **1.6–6.6 s** each (previously up to 42 s) |
 | Browser end-to-end (Selenium), on Supabase | assessment → shortlist → compare → plan → report → counsellor approval → learner notification → mobile | **17/17 steps**, 0 JavaScript errors |
 | Browser feature tests | upload a marksheet photo → "Read from…" card; follow-up on → send now → continue in chat | Pass |

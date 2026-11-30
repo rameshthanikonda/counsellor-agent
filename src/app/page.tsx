@@ -38,6 +38,7 @@ import {
   Sun,
   Moon,
   RotateCcw,
+  AudioLines,
 } from "lucide-react";
 import { useTheme } from "@/lib/theme";
 import { privateStore, setSignedIn } from "@/lib/private-storage";
@@ -54,6 +55,8 @@ import RoadmapFlowchart from "@/components/RoadmapFlowchart";
 import Sidebar, { SavedSession } from "@/components/Sidebar";
 import { getBestHumanFemaleVoices } from "@/lib/voice-reader";
 import { useVoiceReader } from "@/lib/use-voice-reader";
+import VoiceMode from "@/components/VoiceMode";
+import type { VoiceCommand } from "@/lib/voice-commands";
 import { DEFAULT_VOICE, READER_SPEEDS, isReaderVoice } from "@/lib/voices";
 import ActivityTrace, { ActivityStep } from "@/components/ActivityTrace";
 import SettingsDialog, { SettingsTab } from "@/components/settings/SettingsDialog";
@@ -216,6 +219,8 @@ export default function CareerCounsellorPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [isListening, setIsListening] = useState(false);
+  /** Hands-free voice conversation (signed-in learners only). */
+  const [voiceOpen, setVoiceOpen] = useState(false);
 
   const [apiKey, setApiKey] = useState("");
   const [showKeyModal, setShowKeyModal] = useState(false);
@@ -275,6 +280,11 @@ export default function CareerCounsellorPage() {
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
+
+  const isLoadingRef = useRef(false);
+  useEffect(() => {
+    isLoadingRef.current = isLoading;
+  }, [isLoading]);
 
   useEffect(() => {
     sessionStateRef.current = sessionState;
@@ -1372,6 +1382,134 @@ export default function CareerCounsellorPage() {
   };
 
   const canSend = Boolean(input.trim()) || attachments.length > 0;
+  const isSignedInUser = Boolean(authUser && authUser.provider !== "guest");
+
+  const openVoiceMode = () => {
+    if (!isSignedInUser) {
+      setErrorBanner("Voice mode is available after you log in.");
+      setActiveModal("login");
+      return;
+    }
+    stopSpeaking();
+    if (isListening) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      setIsListening(false);
+    }
+    setComposerMenuOpen(false);
+    setErrorBanner(null);
+    setVoiceOpen(true);
+  };
+
+  // Logging out ends a voice conversation; logging in clears the "log in to use voice" notice.
+  useEffect(() => {
+    if (!isSignedInUser) setVoiceOpen(false);
+    else setErrorBanner((prev) => (prev?.startsWith("Voice mode") ? null : prev));
+  }, [isSignedInUser]);
+
+  /** A spoken question: one normal chat turn; resolves with the answer text for the voice to read. */
+  const askByVoice = async (text: string): Promise<string | null> => {
+    if (isLoadingRef.current) return "I'm still finishing the previous answer. Ask me again in a moment.";
+    const before = messagesRef.current.length;
+    await executeSend(text, []);
+    const added = messagesRef.current.slice(before);
+    const answer = [...added].reverse().find((m) => m.role === "assistant");
+    return answer?.content?.trim() || null;
+  };
+
+  /** A spoken website command; returns the short confirmation the voice says. */
+  const runVoiceCommand = (cmd: VoiceCommand): string => {
+    const openPanel = (fn: () => void, said: string) => {
+      setMobileSidebarOpen(false);
+      fn();
+      return said;
+    };
+    switch (cmd.type) {
+      case "newChat":
+        setActiveModal(null);
+        handleNewChat();
+        return "Started a new chat.";
+      case "open":
+        switch (cmd.panel) {
+          case "journey":
+            return openPanel(() => setActiveModal("progress"), "Here's your journey.");
+          case "followups":
+            return openPanel(() => setActiveModal("followups"), "Opened your follow-ups.");
+          case "lab":
+            return openPanel(() => setActiveModal("lab"), "Opened the Scenario Lab.");
+          case "humanSupport":
+            return openPanel(() => setActiveModal("humanSupport"), "Opened human counsellor review.");
+          case "settings":
+            return openPanel(() => {
+              setSettingsTab("general");
+              setActiveModal("settings");
+            }, "Opened settings.");
+          case "profile":
+            return openPanel(() => {
+              setSettingsTab("personalization");
+              setActiveModal("settings");
+            }, "Opened your profile.");
+          case "plugins":
+            return openPanel(() => {
+              setSettingsTab("connectors");
+              setActiveModal("settings");
+            }, "Opened connectors.");
+        }
+        return "Done.";
+      case "assessment":
+        setActiveModal(null);
+        if (isLoadingRef.current) return "I'm finishing an answer. Say start the assessment again in a moment.";
+        void sendMessage("/assess");
+        return "Starting the assessment. Answer the questions on your screen.";
+      case "roadmap":
+        setActiveModal(null);
+        if (isLoadingRef.current) return "I'm finishing an answer. Ask for your plan again in a moment.";
+        void sendMessage("/roadmap");
+        return "Building your 12-month plan. It will appear in the chat.";
+      case "report":
+        setActiveModal(null);
+        if (isLoadingRef.current) return "I'm finishing an answer. Ask for your report again in a moment.";
+        void sendMessage("/report");
+        return "Creating your report. It will appear in the chat.";
+      case "theme":
+        theme.setTheme(cmd.mode);
+        return cmd.mode === "light" ? "Switched to light mode." : "Switched to dark mode.";
+      case "sidebar": {
+        const mobile = typeof window !== "undefined" && window.innerWidth < 768;
+        if (mobile) setMobileSidebarOpen(cmd.open);
+        else setDesktopSidebarOpen(cmd.open);
+        return cmd.open ? "Opened the sidebar." : "Closed the sidebar.";
+      }
+      case "scroll": {
+        const el = document.querySelector<HTMLElement>("[data-chat-scroll]");
+        if (!el) return "There's nothing to scroll.";
+        if (cmd.to === "top") el.scrollTo({ top: 0, behavior: "smooth" });
+        else if (cmd.to === "bottom") el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+        else el.scrollBy({ top: (cmd.to === "up" ? -1 : 1) * el.clientHeight * 0.7, behavior: "smooth" });
+        return cmd.to === "top" || cmd.to === "up" ? "Scrolled up." : "Scrolled down.";
+      }
+      case "previousChat": {
+        const prev = [...sessions]
+          .filter((x) => x.id !== activeSessionIdRef.current && x.messages.length > 0)
+          .sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""))[0];
+        if (!prev) return "You don't have an earlier chat yet.";
+        setActiveModal(null);
+        handleSelectSession(prev.id);
+        return `Opened your previous chat: ${prev.title}.`;
+      }
+      case "close":
+        if (!activeModal && !mobileSidebarOpen && !composerMenuOpen) return "Nothing is open.";
+        setActiveModal(null);
+        setMobileSidebarOpen(false);
+        setComposerMenuOpen(false);
+        return "Closed.";
+      default:
+        return "Okay.";
+    }
+  };
   const latestPlanMessageId = [...messages].reverse().find((m) => m.actionPlanData)?.id;
   const currentStage = (() => {
     if (messages.length === 0) return null;
@@ -1515,7 +1653,7 @@ export default function CareerCounsellorPage() {
         </header>
 
         {/* Scrollable Chat Stream */}
-        <main className="flex-1 overflow-y-auto px-5 sm:px-8 scroll-smooth">
+        <main data-chat-scroll className="flex-1 overflow-y-auto px-5 sm:px-8 scroll-smooth">
           <div className="max-w-3xl mx-auto py-8">
             {messages.length === 0 ? (
               <div className="flex flex-col items-center justify-center min-h-[62vh] text-center px-2">
@@ -1969,6 +2107,17 @@ export default function CareerCounsellorPage() {
                   </button>
                 </div>
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={openVoiceMode}
+                    className="h-9 pl-2.5 pr-3 rounded-full bg-zinc-800 text-zinc-100 hover:bg-zinc-700 flex items-center gap-1.5 text-sm transition cursor-pointer"
+                    title={isSignedInUser ? "Talk to the counsellor (voice mode)" : "Log in to use voice mode"}
+                    aria-label="Start voice mode"
+                    data-testid="voice-mode-button"
+                  >
+                    <AudioLines className="w-4 h-4" />
+                    <span className="hidden sm:inline">Voice</span>
+                  </button>
                   {isLoading && !input.trim() ? (
                     <button type="button" onClick={stopGenerating} className="w-9 h-9 rounded-full bg-white text-black flex items-center justify-center hover:bg-zinc-200 transition cursor-pointer" aria-label="Stop">
                       <Square className="w-3 h-3 fill-current" />
@@ -2315,6 +2464,16 @@ export default function CareerCounsellorPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {voiceOpen && isSignedInUser && (
+        <VoiceMode
+          onClose={() => setVoiceOpen(false)}
+          onAsk={askByVoice}
+          onCommand={runVoiceCommand}
+          rate={voiceRate}
+          firstName={(authUser?.name || "").split(" ")[0] || undefined}
+        />
       )}
     </div>
   );
