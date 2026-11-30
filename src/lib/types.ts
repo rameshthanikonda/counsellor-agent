@@ -222,6 +222,8 @@ export interface ChatMessage {
   reportData?: CounsellingReport;
   /** Set when the reply was produced without the language model (all models unavailable). */
   offline?: boolean;
+  /** Said out loud in a live voice conversation (the transcript is added to the chat when it ends). */
+  voice?: boolean;
   /** Real agent activity for this turn (tools, memory, verification) with timings. */
   activity?: { label: string; ms?: number; ok?: boolean }[];
   durationMs?: number;

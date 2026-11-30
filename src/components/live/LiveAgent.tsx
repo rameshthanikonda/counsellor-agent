@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { LiveConversation, LiveState, ConnState, endAllLiveConversations } from "@/lib/live/session";
+import { LiveConversation, LiveState, ConnState, endAllLiveConversations, prefetchLiveToken } from "@/lib/live/session";
 import { LipSync, SILENT } from "@/lib/live/lipsync";
-import { DEFAULT_LIVE_VOICE, DEFAULT_MALE_VOICE, LIVE_LANGS, LIVE_VOICES, LiveLang, LiveTurn, LiveVoiceId, isLiveLang, isLiveVoice, voiceGender } from "@/lib/live-voices";
+import { cleanForLang, DEFAULT_LIVE_VOICE, DEFAULT_MALE_VOICE, LIVE_LANGS, LIVE_VOICES, LiveLang, LiveTurn, LiveVoiceId, isLiveLang, isLiveVoice, voiceGender } from "@/lib/live-voices";
 import type { AvatarDrive } from "./Avatar3D";
 import type { ScreenSnapshot } from "@/lib/screen-context";
 import type { UiAction } from "@/lib/types";
@@ -30,6 +30,8 @@ export interface LiveAgentProps {
   memoryEnabled: boolean;
   /** Older speech-recognition voice mode, offered if live voice can't connect. */
   onClassicVoice?: () => void;
+  /** The conversation's transcript, handed to the chat when the conversation ends. */
+  onTranscript?: (turns: { role: "user" | "assistant"; text: string; at: number }[]) => void;
 }
 
 const STATE_LABEL: Record<LiveState, string> = {
@@ -110,7 +112,7 @@ const HELPER = "http://127.0.0.1:47821";
 /** words that ask Nova to open / show / play something (English, Hindi, Telugu) */
 const ASKED_TO_OPEN = /\b(open|launch|start|show|play|search|google|go to|goto|visit|take me|bring up|pull up|load|look up|watch|listen|put on|navigate|browse|youtube|website|site|tab|folder|file|app|yes|yeah|sure|please do|go ahead|do it|ok(ay)?)\b|खोल|दिखा|चला|తెరువ|చూపించ|ప్లే/i;
 const HELPER_CODE_KEY = "nova_helper_code";
-const DESKTOP_TOOLS = new Set(["computer_open", "find_files", "write_file", "read_file", "list_files", "open_in_vscode", "run_file", "run_command"]);
+const DESKTOP_TOOLS = new Set(["computer_open", "close_app", "find_files", "write_file", "read_file", "list_files", "open_in_vscode", "run_file", "run_command"]);
 
 function siteLabel(url: string) {
   try {
@@ -225,7 +227,7 @@ function Waveform({ source }: { source: () => AnalyserNode | null }) {
 }
 
 export default function LiveAgent(props: LiveAgentProps) {
-  const { userKey, firstName, onClose, getSessionState, getScreenName, getScreen, onUiActions, memoryEnabled, onClassicVoice } = props;
+  const { userKey, firstName, onClose, getSessionState, getScreenName, getScreen, onUiActions, memoryEnabled, onClassicVoice, onTranscript } = props;
   const histKey = `cc_live_history:${userKey}`;
   const prefKey = `cc_live_prefs:${userKey}`;
 
@@ -253,6 +255,7 @@ export default function LiveAgent(props: LiveAgentProps) {
   const [approval, setApproval] = useState<{ command: string; resolve: (ok: boolean) => void } | null>(null);
   const [activity, setActivity] = useState<string | null>(null);
   const [popupHint, setPopupHint] = useState(false);
+  const [desktopNeeded, setDesktopNeeded] = useState(false);
   const [latency, setLatency] = useState<number | null>(null);
   const gender = voiceGender(voice);
   // the realistic presenter; if WebGL or the model can't load, the lightweight 3D one takes over
@@ -421,8 +424,10 @@ export default function LiveAgent(props: LiveAgentProps) {
         return { status: "button_shown", url, note: "An Open button for it is on the screen. Say only something like 'It's ready — tap Open on your screen.' Don't say 'blocked'." };
       }
       if (name === "open_website" || DESKTOP_TOOLS.has(name)) {
-        if (!desktopRef.current.enabled)
-          return { status: "unavailable", note: "Computer control works only when the app runs on their own computer at localhost. Offer to help another way." };
+        if (!desktopRef.current.enabled) {
+          setDesktopNeeded(true);
+          return { status: "unavailable", note: "This computer isn't connected yet. Say in one sentence that a card on screen shows how to connect it (one command, then a code), and offer to help another way meanwhile." };
+        }
         let approved = false;
         if (name === "run_command") {
           const command = String(args.command || args.cmd || "").slice(0, 2000);
@@ -536,6 +541,14 @@ export default function LiveAgent(props: LiveAgentProps) {
           onEnded: (reason) => {
             const c = convRef.current;
             if (c) persist(c.turns, c.durationMs);
+            if (c && onTranscript)
+              onTranscript(
+                c.turns
+                  .slice(initial.length)
+                  .filter((t) => !t.ignored)
+                  .map((t) => ({ role: t.role, text: cleanForLang(t.text, lang).trim(), at: t.at }))
+                  .filter((t) => t.text)
+              );
             if (reason !== "ended" && reason !== "restart" && reason !== "goodbye" && reason !== "closed") setEndNote(reason);
           },
         },
@@ -547,7 +560,7 @@ export default function LiveAgent(props: LiveAgentProps) {
       await conv.start();
       conv.setVolume(volume);
     },
-    [getScreenName, getSessionState, lang, memoryEnabled, persist, runTool, sensitivity, voice, volume]
+    [getScreenName, getSessionState, lang, memoryEnabled, onTranscript, persist, runTool, sensitivity, voice, volume]
   );
 
   const end = useCallback(() => {
@@ -558,6 +571,12 @@ export default function LiveAgent(props: LiveAgentProps) {
     approval?.resolve(false);
     convRef.current?.end("closed");
     endAllLiveConversations("closed"); // belt and braces: nothing may keep talking after the call is closed
+    try {
+      window.speechSynthesis?.cancel();
+      document.querySelectorAll("audio, video").forEach((el) => (el as HTMLMediaElement).pause());
+    } catch {
+      // nothing else playing
+    }
     onClose();
   }, [approval, onClose]);
 
@@ -573,6 +592,28 @@ export default function LiveAgent(props: LiveAgentProps) {
 
   // live duration
   const active = !["idle", "ended", "error"].includes(state);
+
+  // Get the connection ready before Start is pressed (and again whenever voice or language changes), so the
+  // conversation starts immediately. Tokens are single-use and short-lived, so it's refreshed while waiting.
+  useEffect(() => {
+    if (active) return;
+    void import("@google/genai");
+    const go = () =>
+      prefetchLiveToken({
+        voice,
+        lang,
+        sessionState: getSessionState(),
+        screen: getScreenName() || undefined,
+        memoryEnabled,
+        desktopClient: desktopRef.current.enabled && desktopRef.current.via === "helper" ? { workspace: desktopRef.current.workspace || "", platform: desktopRef.current.platform || "" } : undefined,
+      });
+    const first = setTimeout(go, 300);
+    const id = setInterval(go, 80_000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(id);
+    };
+  }, [active, voice, lang, memoryEnabled, getSessionState, getScreenName, desktop.enabled]);
   useEffect(() => {
     if (!active) return;
     const id = setInterval(() => setElapsed(convRef.current?.durationMs || 0), 1000);
@@ -721,6 +762,22 @@ export default function LiveAgent(props: LiveAgentProps) {
           <Icon d={I.ext} className="w-4 h-4" /> Open {l.label}
         </a>
       ))}
+      {desktopNeeded && !desktop.enabled && (
+        <div className="pointer-events-auto w-full max-w-lg rounded-2xl lv-glass p-3.5 text-[12.5px] text-white/80" data-testid="live-desktop-needed">
+          <div className="font-semibold text-white text-[13px]">Connect this computer</div>
+          <p className="mt-1">
+            To open apps, files and folders here, run <code className="px-1 rounded bg-black/40">npm run nova-helper</code> in the project folder, then enter its code in settings. (At http://localhost:3000 it works without this.)
+          </p>
+          <div className="mt-2 flex justify-end gap-2">
+            <button type="button" className="px-3 py-1.5 rounded-full bg-white/10" onClick={() => setDesktopNeeded(false)}>
+              Not now
+            </button>
+            <button type="button" className="px-3 py-1.5 rounded-full bg-white text-black font-semibold" onClick={() => setPanel("settings")}>
+              Open settings
+            </button>
+          </div>
+        </div>
+      )}
       {popupHint && links.length > 0 && (
         <div className="pointer-events-auto max-w-md text-center text-[12px] text-white/60" data-testid="live-popup-hint">
           To let Nova open tabs by itself, allow pop-ups for this site once: click the pop-up icon at the right of the address bar → “Always allow”.

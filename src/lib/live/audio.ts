@@ -125,8 +125,9 @@ export class MicCapture {
     if (this.vad) {
       // neural VAD: it must sound like a human voice (not clicks, breath, fans, music) and be clearly audible
       this.vad.push(new Int16Array(pcm));
-      const loud = rms > Math.max(this.noise * 2, 0.008, echoFloor);
-      voiced = loud && this.vad.prob > 0.62 - this.sensitivity * 0.2;
+      // lenient on purpose: a soft word is still speech (clicks, typing and fans score near zero anyway)
+      const audible = rms > Math.max(this.noise * 1.5, 0.004, echoFloor);
+      voiced = audible && (this.vad.prob > 0.42 - this.sensitivity * 0.2 || (this.vad.prob > 0.15 && rms > this.noise * 5));
     } else {
       const threshold = Math.max(this.noise * (3.6 - this.sensitivity), 0.014 + (1 - this.sensitivity) * 0.01, echoFloor);
       voiced = rms > threshold;
@@ -139,7 +140,7 @@ export class MicCapture {
       if (this.quietMs > 160) this.voicedMs = 0;
     }
     // with the neural VAD a pause is recognised quickly; the turn manager decides whether it ends the turn
-    const nowSpeaking = this.speaking ? this.quietMs < (this.vad ? 260 : 600) : this.voicedMs >= 120;
+    const nowSpeaking = this.speaking ? this.quietMs < (this.vad ? 400 : 600) : this.voicedMs >= 96;
     if (nowSpeaking !== this.speaking) {
       this.speaking = nowSpeaking;
       this.cb.onSpeech?.(nowSpeaking);
@@ -148,7 +149,7 @@ export class MicCapture {
     // assistant's own echo never reach it. The few frames before speech are replayed so no syllable is lost.
     if (!voiced && !this.speaking) {
       this.preroll.push(pcm);
-      if (this.preroll.length > 16) this.preroll.shift(); // ~0.5 s: the VAD needs a moment to be sure it's speech
+      if (this.preroll.length > 24) this.preroll.shift(); // ~0.8 s: the VAD needs a moment to be sure it's speech
       this.cb.onChunk(bytesToBase64(new Int16Array(pcm.byteLength / 2).buffer));
       return;
     }

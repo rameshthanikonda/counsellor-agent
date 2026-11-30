@@ -128,6 +128,11 @@ const DESKTOP_TOOLS = [
     },
   },
   {
+    name: "close_app",
+    description: "Close an app on the user's computer, e.g. 'vs code', 'calculator', 'files', or 'it' for the last thing you opened. Browsers and terminals aren't closed (Nova runs in the browser) — the result explains what to tell them.",
+    parametersJsonSchema: { type: "object", properties: { target: { type: "string" } }, required: ["target"] },
+  },
+  {
     name: "find_files",
     description: "Search the user's home folder (Documents, Downloads, Desktop, everywhere) for files or folders by name. Then open one with computer_open using its full path, or read it with read_file.",
     parametersJsonSchema: { type: "object", properties: { query: { type: "string", description: "Words from the file or folder name, e.g. 'resume', 'budget xlsx'." } }, required: ["query"] },
@@ -223,9 +228,9 @@ export function liveSystemPrompt(opts: {
   const lang = opts.lang || "en";
   const langRule =
     lang === "hi"
-      ? "- Language: this is a Hindi call. Always speak natural, everyday Hindi (common English words like 'phone' or 'college' are fine), even if they ask in English. Speech in any other language (Telugu, Tamil, Urdu…) is not for you — stay silent."
+      ? "- Language: this is a pure Hindi conversation. Speak ONLY Hindi — no English words or English sentences at all; use the Hindi word for everything (फ़ोन → दूरभाष only if natural, otherwise the common Hindi word; कॉलेज is fine as a Hindi word). Say numbers in Hindi. Names and brands are said the Hindi way. Never switch to English, even if they ask in English. Speech in any other language (English, Telugu, Tamil, Urdu…) is not for you — stay silent."
       : lang === "te"
-        ? "- Language: this is a Telugu call. Always speak natural, everyday Telugu (common English words are fine), even if they ask in English. Speech in any other language (Hindi, Tamil, Urdu…) is not for you — stay silent."
+        ? "- Language: this is a pure Telugu conversation. Speak ONLY Telugu — no English words or English sentences at all; use the Telugu word for everything (for example మొబైల్ → చరవాణి only if natural, otherwise the everyday Telugu word). Say numbers in Telugu. Names and brands are said the Telugu way. Never switch to English, even if they ask in English. Speech in any other language (English, Hindi, Tamil, Urdu…) is not for you — stay silent."
         : "- Language: English only. Understand Indian accents well. Never answer in Hindi, Telugu, Urdu or any other language, even if a word sounds like one; speech in another language (Hindi, Telugu, Urdu…) is not for you — stay silent; and never comment on language.";
   const today = now.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long", year: "numeric" });
   const time = now.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" });
@@ -260,7 +265,7 @@ DOING THINGS (you can act, not just talk)
 - open_website opens any website or a search on it in a new tab (YouTube, Gmail, Maps, news, shopping, any URL). If it reports the tab was blocked, tell them to tap the "Open" button that appeared on the call screen.
 ${
   opts.desktop
-    ? `- You are running on ${name}'s own computer (${opts.desktop.platform}), so you can control it: computer_open opens any installed app (VS Code, Chrome, Terminal, Files, Calculator, Spotify…), website or file; write_file creates files (code, notes, web pages) in the workspace folder ${opts.desktop.workspace} and opens them in VS Code; read_file, list_files and open_in_vscode work there too; find_files searches their whole home folder and computer_open opens any folder ("open my downloads") or file ("open my resume") — opening and reading are allowed anywhere in their home folder; run_file runs code files and returns the output; run_command runs a shell command after they tap Allow on screen. Prefer computer_open over open_website for apps and sites. When writing code, write complete working code, run it to check it, and fix problems before reporting back. Never change or delete files outside the workspace.`
+    ? `- You are running on ${name}'s own computer (${opts.desktop.platform}), so you can control it: computer_open opens any installed app (VS Code, Chrome, Terminal, Files, Calculator, Spotify…), website or file; close_app closes an app ("close it" = the last one you opened); write_file creates files (code, notes, web pages) in the workspace folder ${opts.desktop.workspace} and opens them in VS Code; read_file, list_files and open_in_vscode work there too; find_files searches their whole home folder and computer_open opens any folder ("open my downloads") or file ("open my resume") — opening and reading are allowed anywhere in their home folder; run_file runs code files and returns the output; run_command runs a shell command after they tap Allow on screen. Prefer computer_open over open_website for apps and sites. When writing code, write complete working code, run it to check it, and fix problems before reporting back. Never change or delete files outside the workspace.`
     : "- You can't open desktop apps (VS Code, Terminal and so on) from this hosted website; that works when the app is run on their own computer at localhost. Say so briefly if asked, and offer what you can do (websites, explanations, writing the code for them to copy)."
 }
 - Inside this app: app_action does it instantly (open a page or a Settings tab such as Connectors, close it, new chat, theme, sidebar, assessment). Understand what they mean, not exact words: "show my connectors", "go to integrations", "settings then connectors" all mean Settings → connectors. Opening a page minimises this call window; use read_screen to see it and fill_screen to fill or change things there. Do it first, then confirm in a few words.
@@ -287,6 +292,7 @@ function modelTuning(model: string): Record<string, unknown> {
 }
 
 export class LiveUnavailableError extends Error {}
+const refusedRoutes = new Map<string, number>();
 
 /**
  * Mint a single-use token for one Live connection on the first key + model ("route") that accepts it.
@@ -301,10 +307,13 @@ export async function createLiveToken(opts: {
   skip?: string[];
   lang?: LiveLang;
   desktop?: boolean;
+  retryAll?: boolean;
 }): Promise<{ token: string; model: string; expiresAt: string; route: string }> {
   const asr = [...(LIVE_LANGS.find((l) => l.id === (opts.lang || "en"))?.asr || ["en-IN"])];
   const all = geminiApiKeys();
-  const skip = new Set(opts.skip || []);
+  // routes a browser reported as out of quota are skipped for everyone for 30 minutes
+  for (const r of opts.skip || []) refusedRoutes.set(r, Date.now() + 2 * 3600_000);
+  const skip = new Set([...(opts.skip || []), ...[...refusedRoutes].filter(([, until]) => until > Date.now()).map(([r]) => r)]);
   let lastErr: unknown = new Error("No live voice route is available right now.");
   for (let ki = 0; ki < all.length; ki++) {
     const key = all[ki];
@@ -363,6 +372,11 @@ export async function createLiveToken(opts: {
         }
       }
     }
+  }
+  if (refusedRoutes.size && !opts.retryAll) {
+    // everything left was marked out of quota: the quota may have reset, so try every route once
+    refusedRoutes.clear();
+    return createLiveToken({ ...opts, skip: [], retryAll: true });
   }
   throw new LiveUnavailableError(String((lastErr as Error)?.message || "Live voice is unavailable right now."));
 }

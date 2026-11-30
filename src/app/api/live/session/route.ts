@@ -21,6 +21,8 @@ const StartSchema = z.object({
   memoryEnabled: z.boolean().optional().catch(undefined),
   skip: z.array(z.string().max(160)).max(12).optional().catch(undefined),
   lang: z.string().max(5).optional().catch(undefined),
+  /** fetched in advance while the voice screen is open (not a conversation yet) */
+  prefetch: z.boolean().optional().catch(undefined),
   /** the browser reached the Nova Desktop Helper on this computer (hosted site) */
   desktopClient: z.object({ workspace: z.string().max(300), platform: z.string().max(20) }).optional().catch(undefined),
 });
@@ -55,7 +57,7 @@ export async function POST(req: NextRequest) {
   const parsed = StartSchema.safeParse(raw);
   if (!parsed.success) return NextResponse.json({ error: "INVALID_REQUEST", message: "That request couldn't be read." }, { status: 400 });
   // A 30-minute talk reconnects every ~10 minutes; this still stops abuse.
-  if (!checkRateLimit(`live:${user.id}`, 30, 10 * 60_000).allowed) {
+  if (!checkRateLimit(`live:${user.id}`, 60, 10 * 60_000).allowed) {
     return NextResponse.json({ error: "RATE_LIMITED", message: "Too many voice sessions just now. Please wait a minute." }, { status: 429 });
   }
   const body = parsed.data;
@@ -79,7 +81,7 @@ export async function POST(req: NextRequest) {
     });
     const voice = isLiveVoice(body.voice) ? body.voice : DEFAULT_LIVE_VOICE;
     const t = await createLiveToken({ voice, systemInstruction, memoryEnabled, resumeHandle: body.resumeHandle, skip: body.skip, lang, desktop });
-    void logUserActivity(user.id, "voice_live_start", { model: t.model, skipped: body.skip?.length || 0, voice, lang, desktop, resumed: Boolean(body.resumeHandle), restored: Boolean(context) });
+    if (!body.prefetch) void logUserActivity(user.id, "voice_live_start", { model: t.model, skipped: body.skip?.length || 0, voice, lang, desktop, resumed: Boolean(body.resumeHandle), restored: Boolean(context) });
     return NextResponse.json({ token: t.token, model: t.model, route: t.route, expiresAt: t.expiresAt, voice, lang, desktop }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     if (!(e instanceof LiveUnavailableError)) captureServerError(e, "/api/live/session", user.id);

@@ -47,10 +47,18 @@ function guiEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-function launch(cmd: string, args: string[]): Promise<{ ok: boolean; error?: string }> {
+/** apps Nova opened in this run (name → process ids), so "close it" can close exactly those */
+const launched = new Map<string, number[]>();
+let lastOpened = "";
+
+function launch(cmd: string, args: string[], tag?: string): Promise<{ ok: boolean; error?: string }> {
   return new Promise((resolve) => {
     try {
       const child = spawn(cmd, args, { env: guiEnv(), detached: true, stdio: "ignore", cwd: os.homedir() });
+      if (tag && child.pid) {
+        launched.set(tag, [...(launched.get(tag) || []), child.pid]);
+        lastOpened = tag;
+      }
       let done = false;
       child.once("error", (e) => {
         if (!done) {
@@ -59,12 +67,13 @@ function launch(cmd: string, args: string[]): Promise<{ ok: boolean; error?: str
         }
       });
       child.unref();
+      // a missing program fails at once; anything still running after a moment has started
       setTimeout(() => {
         if (!done) {
           done = true;
           resolve({ ok: true });
         }
-      }, 700);
+      }, 250);
     } catch (e) {
       resolve({ ok: false, error: (e as Error).message });
     }
@@ -260,7 +269,7 @@ export async function openTarget(target: string, query?: string, browser?: strin
   if (!query && APPS[key]) {
     for (const [cmd, ...args] of APPS[key]) {
       if (cmd === "xdg-open" || (await which(cmd))) {
-        const r = await launch(cmd, args);
+        const r = await launch(cmd, args, key);
         if (r.ok) return { status: "opened", app: key };
       }
     }
@@ -305,6 +314,48 @@ export async function openTarget(target: string, query?: string, browser?: strin
     if (r.ok) return { status: "opened", app: raw };
   }
   return { status: "not_found", note: `No app or website called "${raw}" was found on this computer. Ask which one they mean, or offer a Google search.` };
+}
+
+const BROWSER_KEYS = new Set(["chrome", "firefox", "browser", "edge", "brave"]);
+/** Process names to close an app that Nova didn't open itself (never terminals or browsers). */
+const CLOSE_BY_NAME: Record<string, string[]> = {
+  vscode: ["code", "code-insiders", "codium"], calculator: ["gnome-calculator", "kcalc", "galculator"], files: ["nautilus", "dolphin", "thunar"],
+  "text editor": ["gnome-text-editor", "gedit", "kate", "mousepad"], settings: ["gnome-control-center"], spotify: ["spotify"], vlc: ["vlc"],
+  slack: ["slack"], discord: ["Discord", "discord"], zoom: ["zoom"], "system monitor": ["gnome-system-monitor"], camera: ["cheese", "snapshot"],
+  libreoffice: ["soffice.bin"], writer: ["soffice.bin"], calc: ["soffice.bin"], impress: ["soffice.bin"],
+};
+
+/** Close an app ("close vs code", "close it" = the last thing Nova opened). */
+export async function closeApp(target: string): Promise<Record<string, unknown>> {
+  let key = (ALIAS[target.trim().toLowerCase()] || target.trim().toLowerCase()).replace(/^(the|my)\s+/, "");
+  if (!key || /^(it|that|this|the app|the window|that app)$/.test(key)) key = lastOpened;
+  if (!key) return { status: "nothing_to_close", note: "Ask which app to close." };
+  if (BROWSER_KEYS.has(key) || /chrome|firefox|browser|edge|brave|tab/.test(key))
+    return { status: "not_closed", note: "Nova runs inside the browser, so closing the browser would end this conversation. Tell them to close the tab with Ctrl+W (or the × on the tab)." };
+  if (/terminal|console|shell/.test(key)) return { status: "not_closed", note: "Terminals may be running Nova itself, so they aren't closed automatically. Ask them to close it." };
+  let closed = 0;
+  for (const pid of launched.get(key) || []) {
+    try {
+      process.kill(-pid, "SIGTERM"); // the whole app (it was started in its own process group)
+      closed++;
+    } catch {
+      try {
+        process.kill(pid, "SIGTERM");
+        closed++;
+      } catch {
+        // already gone
+      }
+    }
+  }
+  launched.delete(key);
+  if (!closed && process.platform !== "win32") {
+    for (const name of CLOSE_BY_NAME[key] || []) {
+      const ok = await new Promise<boolean>((r) => execFile("pkill", ["-x", name], (err) => r(!err)));
+      if (ok) closed++;
+    }
+  }
+  if (lastOpened === key) lastOpened = "";
+  return closed ? { status: "closed", app: key } : { status: "not_running", note: `${key} doesn't seem to be open.` };
 }
 
 /** Paths are always inside the workspace — "../" and absolute paths elsewhere are refused. */
@@ -419,6 +470,8 @@ export async function runCommand(command: string): Promise<Record<string, unknow
 }
 
 const str = (v: unknown, max = 400) => (typeof v === "string" ? v.slice(0, max) : "");
+/** the speech model names the file argument loosely: path, file, file_path, filename, filepath, name… */
+const pathArg = (a: Record<string, unknown>) => str(a.path || a.file || a.file_path || a.filepath || a.filename || a.file_name || a.name || a.target, 300);
 
 /** One desktop tool call from the voice assistant (args shaped loosely by the speech model). */
 export async function runDesktopTool(name: string, args: Record<string, unknown>, approved: boolean): Promise<Record<string, unknown>> {
@@ -426,23 +479,25 @@ export async function runDesktopTool(name: string, args: Record<string, unknown>
     switch (name) {
       case "computer_open":
         return await openTarget(str(args.target || args.app || args.url || args.name), str(args.search || args.query) || undefined, str(args.browser) || undefined);
+      case "close_app":
+        return await closeApp(str(args.target || args.app || args.name));
       case "find_files": {
         const hits = await findFiles(str(args.query || args.name || args.target, 200), 15);
         return hits.length ? { status: "ok", matches: hits.map((h) => ({ path: h.path, folder: h.dir, modified: new Date(h.modified).toISOString().slice(0, 16) })) } : { status: "none_found" };
       }
       case "write_file":
-        return await writeFile(str(args.path || args.file || args.filename, 300), str(args.content ?? args.code, 200_000), args.open_in_editor !== false);
+        return await writeFile(pathArg(args), str(args.content ?? args.code ?? args.text, 200_000), args.open_in_editor !== false);
       case "read_file":
-        return await readFile(str(args.path || args.file, 300));
+        return await readFile(pathArg(args));
       case "list_files":
-        return await listDir(str(args.path, 300) || ".");
+        return await listDir(str(args.path || args.folder || args.dir || args.directory, 300) || ".");
       case "open_in_vscode": {
-        const p = str(args.path || args.file, 300);
+        const p = pathArg(args);
         const r = await openInVsCode(p ? path.join(WORKSPACE, p.replace(/^\/+/, "")) : undefined);
         return r.ok ? { status: "opened", workspace: WORKSPACE } : { status: "failed", note: r.error };
       }
       case "run_file":
-        return await runFile(str(args.path || args.file, 300), str(args.input || args.stdin, 4000) || undefined);
+        return await runFile(pathArg(args), str(args.input || args.stdin, 4000) || undefined);
       case "run_command":
         return approved ? await runCommand(str(args.command || args.cmd, 2000)) : { status: "needs_approval" };
       default:

@@ -1513,6 +1513,21 @@ export default function CareerCounsellorPage() {
   const getLiveScreenName = useCallback(() => screenNameRef.current, []);
   const getLiveScreen = useCallback(() => captureScreen(screenNameRef.current), []);
   const runLiveUiActions = useCallback((actions: UiAction[]) => runUiActionsRef.current(actions), []);
+  // When a voice conversation ends, its transcript becomes part of this chat (like ChatGPT voice).
+  const addVoiceTranscriptRef = useRef<(turns: { role: "user" | "assistant"; text: string; at: number }[]) => void>(() => undefined);
+  useEffect(() => {
+    addVoiceTranscriptRef.current = (turns) => {
+      const added: ChatMessage[] = turns
+        .filter((t) => t.text.trim())
+        .map((t, i) => ({ id: `voice-${t.at}-${i}`, role: t.role, content: t.text.trim(), timestamp: new Date(t.at).toISOString(), voice: true }));
+      if (!added.length) return;
+      const next = [...messagesRef.current, ...added];
+      messagesRef.current = next;
+      setMessages(next);
+      syncCurrentSession(next, sessionStateRef.current);
+    };
+  });
+  const addLiveTranscript = useCallback((turns: { role: "user" | "assistant"; text: string; at: number }[]) => addVoiceTranscriptRef.current(turns), []);
   useEffect(() => {
     const names: Record<string, string> = {
       progress: "Journey",
@@ -2655,6 +2670,7 @@ export default function CareerCounsellorPage() {
           onUiActions={runLiveUiActions}
           memoryEnabled={memoryEnabled}
           onClassicVoice={() => setClassicVoice(true)}
+          onTranscript={addLiveTranscript}
         />
       )}
 

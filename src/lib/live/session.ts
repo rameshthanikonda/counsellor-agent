@@ -43,6 +43,60 @@ const SILENCE_END_MS = 6 * 60_000; // nobody spoke for 6 minutes → end politel
 const MAX_SESSION_MS = 90 * 60_000;
 const GOODBYE_USER = /\b(bye|goodbye|good night|see you|that'?s all|i'?m done|talk (to you )?later|end (the )?(call|conversation))\b/i;
 const GOODBYE_AI = /\b(bye|goodbye|take care|see you|good night|talk soon)\b/i;
+const SKIP_KEY = "cc_live_skip";
+function loadSkips(): string[] {
+  try {
+    const m = JSON.parse(localStorage.getItem(SKIP_KEY) || "{}") as Record<string, number>;
+    return Object.entries(m)
+      .filter(([, until]) => until > Date.now())
+      .map(([r]) => r);
+  } catch {
+    return [];
+  }
+}
+/** Gemini's daily quotas reset at midnight Pacific time (08:00 UTC): a refused model is skipped until then. */
+function nextQuotaReset(): number {
+  const d = new Date();
+  const reset = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 8, 5);
+  return reset > Date.now() ? reset : reset + 24 * 3600_000;
+}
+function saveSkip(route: string) {
+  try {
+    const m = JSON.parse(localStorage.getItem(SKIP_KEY) || "{}") as Record<string, number>;
+    m[route] = nextQuotaReset();
+    localStorage.setItem(SKIP_KEY, JSON.stringify(m));
+  } catch {
+    // storage blocked
+  }
+}
+
+/* ---------- token prefetch: Start connects immediately ---------- */
+type TokenResult = { token: string; model: string; route?: string };
+let prefetched: { key: string; at: number; promise: Promise<TokenResult | null> } | null = null;
+const PREFETCH_TTL = 85_000; // tokens accept a new connection for 2 minutes
+
+/** Fetch a token for the next conversation in advance (while the voice screen is open but not started). */
+export function prefetchLiveToken(body: { voice: string; lang: string; [k: string]: unknown }) {
+  const key = `${body.voice}|${body.lang}`;
+  if (prefetched && prefetched.key === key && Date.now() - prefetched.at < PREFETCH_TTL) return;
+  const skips = loadSkips();
+  const promise = fetch("/api/live/session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "start", prefetch: true, ...body, skip: skips.length ? skips : undefined }),
+  })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j: { token?: string; model?: string; route?: string } | null) => (j?.token && j.model ? { token: j.token, model: j.model, route: j.route } : null))
+    .catch(() => null);
+  prefetched = { key, at: Date.now(), promise };
+}
+function takePrefetched(key: string): Promise<TokenResult | null> | null {
+  if (!prefetched || prefetched.key !== key || Date.now() - prefetched.at > PREFETCH_TTL) return null;
+  const p = prefetched.promise;
+  prefetched = null; // single use
+  return p;
+}
+
 let silentChunk = "";
 /** 512 samples of silence (base64 PCM16), the same size as a microphone chunk */
 const SILENT_CHUNK = () => (silentChunk ||= btoa(String.fromCharCode(...new Uint8Array(1024))));
@@ -76,8 +130,8 @@ export class LiveConversation {
   }
   private session: Session | null = null;
   private handle: string | null = null;
-  /** key+model routes refused for quota in this conversation; the server picks another */
-  private skipRoutes: string[] = [];
+  /** key+model routes refused for quota; remembered until the daily quota reset so new conversations skip them */
+  private skipRoutes: string[] = loadSkips();
   private route = "";
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   /** setup finished on the current connection */
@@ -137,7 +191,7 @@ export class LiveConversation {
   /** we have the person's words for the turn being answered (so its language can be checked) */
   private heardThisTurn = false;
   private lastTurnDoneAt = 0;
-  /** the first audio of a reply waits (≤ 900 ms) until the words it answers are known to be in the call's language */
+  /** the first audio of a reply waits (≤ 1.5 s) until the words it answers are known to be in the call's language */
   private held: { data: string; rate: number }[] = [];
   private holdTimer: ReturnType<typeof setTimeout> | null = null;
   private releaseHeld() {
@@ -156,6 +210,8 @@ export class LiveConversation {
     this.set("connecting");
     this.cb.onError(null);
     let mic: MicCapture | null = null;
+    // connect while the microphone starts (they don't depend on each other): Start feels instant
+    const connecting = this.connect();
     try {
       const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AC({ latencyHint: "interactive" });
@@ -202,6 +258,7 @@ export class LiveConversation {
     this.startedAt = Date.now();
     this.lastActivity = Date.now();
     window.addEventListener("online", this.onlineHandler);
+    void import("@google/genai");
     this.timers.push(
       setInterval(() => {
         if (this.closing) return;
@@ -217,10 +274,19 @@ export class LiveConversation {
     } catch {
       // storage blocked
     }
-    await this.connect();
+    await connecting;
   }
 
   private async fetchToken(): Promise<{ token: string; model: string }> {
+    // a fresh conversation can use the token fetched while the screen was open: no wait at all
+    if (!this.handle && !this.turns.some((t) => t.text.trim())) {
+      const early = takePrefetched(`${this.voice}|${this.lang}`);
+      const r = early ? await early : null;
+      if (r && !this.skipRoutes.includes(r.route || "")) {
+        this.route = r.route || "";
+        return { token: r.token, model: r.model };
+      }
+    }
     const extra = this.cb.startContext();
     const res = await fetch("/api/live/session", {
       method: "POST",
@@ -327,6 +393,7 @@ export class LiveConversation {
     // 1011 = quota for this model; 1007 = this model rejects part of the config → both mean "use another route"
     if (this.route && (c === 1011 || c === 1007 || /quota|exceeded|exhaust|resource|rate|not supported/i.test(reason))) {
       if (!this.skipRoutes.includes(this.route)) this.skipRoutes.push(this.route);
+      saveSkip(this.route);
       this.handle = null;
       this.retry = Math.max(0, this.retry - 1); // switching model isn't a failing connection
     }
@@ -399,7 +466,7 @@ export class LiveConversation {
       return;
     }
     this.recent.push(b64);
-    if (this.recent.length > 20) this.recent.shift();
+    if (this.recent.length > 30) this.recent.shift();
     if (this.bargePending) {
       this.bargeBuf.push(b64);
       if (this.bargeBuf.length > 60) this.bargeBuf.shift();
@@ -458,10 +525,10 @@ export class LiveConversation {
    */
   private endpointWait(): number {
     const text = (this.userTurn?.text || "").trim().toLowerCase();
-    if (!text) return 750; // their words haven't been transcribed yet
+    if (!text) return 900; // their words haven't been transcribed yet
     if (/(\b(the|a|an|of|to|and|or|but|in|on|at|for|with|is|are|was|were|be|what's|whats|what|which|who|how|my|your|um+|uh+|er+|like|so|because|if|when|that|about|from|than|then|tell me|i want|i need|can you|could you)|,)$/.test(text)) return 1500;
-    if (/[.?!]$/.test(text)) return 320;
-    return text.split(/\s+/).length <= 2 ? 650 : 450;
+    if (/[.?!]$/.test(text)) return 450;
+    return text.split(/\s+/).length <= 2 ? 900 : 650;
   }
 
   private rawSend(b64: string) {
@@ -503,7 +570,7 @@ export class LiveConversation {
         // they carried on after a pause: same turn — the server hears it as continuous speech
         clearTimeout(this.endpointTimer);
         this.endpointTimer = null;
-        for (const c of this.pauseBuf.slice(-16)) this.rawSend(c);
+        for (const c of this.pauseBuf.slice(-24)) this.rawSend(c);
       }
       this.pauseBuf = [];
       if (this.activityOpen) return;
@@ -512,7 +579,7 @@ export class LiveConversation {
       // (a "hmm" or "okay" shouldn't stop it).
       if (this.player?.playing || this.generating) {
         this.bargePending = true;
-        this.bargeBuf = this.recent.slice(-20); // include the ~0.6 s before the VAD was sure: their first words
+        this.bargeBuf = this.recent.slice(-26); // include the ~0.8 s before the VAD was sure: their first words
         this.player?.setDucked(true);
         if (this.duckTimer) clearTimeout(this.duckTimer);
         this.duckTimer = setTimeout(() => this.player?.setDucked(false), 1500);
@@ -568,11 +635,15 @@ export class LiveConversation {
         this.aiTurn = null;
       }
       this.userTurn.text = (this.userTurn.text + heard).replace(/\s+/g, " ");
-      // Telugu speech is sometimes written in the parallel Kannada block: shift it back to Telugu letters
-      if (this.lang === "te") this.userTurn.text = this.userTurn.text.replace(/[\u0C80-\u0CFF]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x80));
+      // Telugu speech is sometimes written in Kannada or Devanagari letters: shift it back to Telugu letters
+      // (Indian scripts sit at parallel code points, so Devanagari and Kannada map straight onto Telugu letters)
+      if (this.lang === "te")
+        this.userTurn.text = this.userTurn.text
+          .replace(/[\u0C80-\u0CFF]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x80))
+          .replace(/[\u0900-\u097F]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x300));
       // strict language mode: speech that isn't in the call's language (or English) is not for Nova
       const letters = this.userTurn.text.replace(/[^\p{L}]/gu, "").length;
-      if (letters >= 3 && foreignShare(this.userTurn.text, this.lang) >= 0.8) {
+      if (letters >= (this.lang === "en" ? 6 : 3) && foreignShare(this.userTurn.text, this.lang) >= 0.8) {
         if (!this.userTurn.ignored) {
           this.userTurn.ignored = true;
           this.suppress = true;
@@ -602,7 +673,7 @@ export class LiveConversation {
         if (this.held.length || (answering && !this.heardThisTurn && !this.player?.playing)) {
           // hold the start of this reply until we know what it answers is in the call's language
           this.held.push({ data: p.inlineData.data, rate });
-          if (!this.holdTimer) this.holdTimer = setTimeout(() => this.releaseHeld(), 900);
+          if (!this.holdTimer) this.holdTimer = setTimeout(() => this.releaseHeld(), 1500);
         } else this.player?.enqueue(p.inlineData.data, rate);
         this.userTurn = null;
       }

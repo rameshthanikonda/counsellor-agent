@@ -37,27 +37,28 @@ export interface LiveTurn {
   ignored?: boolean;
 }
 
-/** Share (0..1) of the letters in `text` that are not in the call language's script (Latin is fine in every mode). */
+/** Share (0..1) of the letters in `text` that are not in the call language's script (each mode is one language only). */
 export function foreignShare(text: string, lang: LiveLang): number {
   const latin = (text.match(/[A-Za-z]/g) || []).length;
   const deva = (text.match(/[\u0900-\u097F]/g) || []).length;
   // speech recognition sometimes writes Telugu in the look-alike Kannada script: count it as Telugu
   const telugu = (text.match(/[\u0C00-\u0CFF]/g) || []).length;
   const other = (text.match(/[\u0600-\u06FF\u0980-\u0BFF\u0D00-\u0DFF\u0E00-\u0FFF\u3040-\u9FFF\uAC00-\uD7AF]/g) || []).length;
-  const ok = latin + (lang === "hi" ? deva : 0) + (lang === "te" ? telugu : 0);
-  const bad = other + (lang === "hi" ? 0 : deva) + (lang === "te" ? 0 : telugu);
+  const ok = lang === "hi" ? deva : lang === "te" ? telugu : latin;
+  const bad = other + (lang === "hi" ? latin + telugu : lang === "te" ? latin + deva : deva + telugu);
   return ok + bad === 0 ? 0 : bad / (ok + bad);
 }
 
 /** Drop words written in a script the call language doesn't use (e.g. stray Devanagari in an English call). */
 export function cleanForLang(text: string, lang: LiveLang): string {
-  const allowed = lang === "hi" ? /[\u0900-\u097F]/ : lang === "te" ? /[\u0C00-\u0C7F]/ : null;
+  // each mode shows only its own script: English → Latin, Hindi → Devanagari, Telugu → Telugu
+  const own = lang === "hi" ? /[\u0900-\u097F]/ : lang === "te" ? /[\u0C00-\u0C7F]/ : /[A-Za-z\u00C0-\u024F]/;
   return text
     .split(/(\s+)/)
     .filter((w) => {
       if (/^\s+$/.test(w) || !w) return true;
-      const foreign = /[\u0370-\u1FFF\u3040-\u9FFF\uAC00-\uD7AF]/.test(w) && !(allowed && allowed.test(w));
-      return !foreign;
+      if (!/\p{L}/u.test(w)) return true; // numbers, punctuation
+      return own.test(w);
     })
     .join("")
     .replace(/\s{2,}/g, " ");
