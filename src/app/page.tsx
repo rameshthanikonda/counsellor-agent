@@ -1502,7 +1502,7 @@ export default function CareerCounsellorPage() {
       else if (a.action === "scroll") runVoiceCommand({ type: "scroll", to: a.to === "top" ? "top" : "bottom" }, "en");
       else if (a.action === "new_chat") setTimeout(() => handleNewChat(), 1200);
       else if (a.action === "start_assessment") setTimeout(() => void sendMessage("/assess"), 300);
-      else if (a.action === "fill" && a.steps?.length) applyScreenSteps(a.steps);
+      else if (a.action === "fill" && a.steps?.length) void applyScreenSteps(a.steps);
     }
   };
   useEffect(() => {

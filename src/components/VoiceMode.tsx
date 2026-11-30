@@ -16,7 +16,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mic, MicOff, X, Hand, RotateCcw, Maximize2, ExternalLink, Gauge, Sparkles } from "lucide-react";
+import { Mic, MicOff, X, Hand, RotateCcw, Maximize2, Gauge, Sparkles } from "lucide-react";
 import {
   isBargeIn,
   isNoiseUtterance,
@@ -79,7 +79,6 @@ const STATUS: Record<Phase, string> = {
   error: "Voice stopped",
   unsupported: "Voice not available",
 };
-const OPEN_INTENT = /\b(open|visit|website|site|portal|show me)\b|खोल|वेबसाइट|తెరువు|వెబ్‌సైట్|వెబ్సైట్|ఓపెన్/;
 
 const read = (k: string) => {
   try {
@@ -167,7 +166,6 @@ export default function VoiceMode({
     return SPEEDS.includes(v) ? v : 1;
   });
   const [assessing, setAssessing] = useState(false);
-  const [link, setLink] = useState<OpenLink | null>(null);
 
   const phaseRef = useRef<Phase>("starting");
   const langRef = useRef(lang);
@@ -771,23 +769,6 @@ export default function VoiceMode({
   );
 
   /* ---------- one spoken turn ---------- */
-  /** Open a site in a new tab; if the browser blocks it, show an Open button. Returns what to say. */
-  const tryOpen = useCallback((links: OpenLink[] | undefined, wanted: boolean, direct = false): string => {
-    const L = langRef.current;
-    const first = links?.find((l) => /^https?:\/\//.test(l.url));
-    if (!first || !wanted) return "";
-    let win: Window | null = null;
-    try {
-      win = window.open(first.url, "_blank");
-      if (win) win.opener = null;
-    } catch {
-      win = null;
-    }
-    const title = first.title || "the site";
-    if (win) return direct ? phrase("opening", L, { title }) : ` ${phrase("linkOpened", L, { title })}`;
-    setLink(first);
-    return direct ? `${phrase("opening", L, { title })} ${phrase("linkBlocked", L)}` : ` ${phrase("linkBlocked", L)}`;
-  }, []);
 
   const handleUtterance = useCallback(
     async (text: string) => {
@@ -796,7 +777,6 @@ export default function VoiceMode({
       setHeard(text);
       addTurn("you", text);
       lastSpeechAt.current = Date.now();
-      setLink(null);
 
       if (assess.current.active && (await handleAssessmentReply(text))) return;
 
@@ -821,10 +801,7 @@ export default function VoiceMode({
       if (cmd?.type === "assessment") return startAssessment();
 
       let out: string;
-      if (cmd?.type === "web" && cmd.url) {
-        out = tryOpen([{ url: cmd.url, title: cmd.title || cmd.query, reason: "" }], true, true);
-        setCompact(true);
-      } else if (cmd && cmd.type !== "web") {
+      if (cmd && cmd.type !== "web") {
         out = onCommand(cmd, L);
         // Shrink only when the command opened something to look at; otherwise stay full screen (like ChatGPT).
         if (["open", "sidebar", "scroll", "previousChat", "roadmap", "report"].includes(cmd.type)) setCompact(true);
@@ -863,14 +840,6 @@ export default function VoiceMode({
         else {
           const spoken = toSpokenReply(answer.text);
           out = spoken.text + (spoken.truncated ? ` ${phrase("fullOnScreen", L)}` : "");
-          const wantOpen = cmd?.type === "web" ? cmd.open : OPEN_INTENT.test(text);
-          // If the counsellor didn't attach a link, open a search for the site instead of nothing.
-          const links = answer.links?.length
-            ? answer.links
-            : wantOpen && cmd?.type === "web"
-              ? [{ url: `https://www.google.com/search?q=${encodeURIComponent(`${cmd.query} official website`)}`, title: cmd.query, reason: "" }]
-              : undefined;
-          out += tryOpen(links, wantOpen);
         }
         const started = first as { text: string; done: Promise<"done" | "interrupted"> } | null;
         if (started) {
@@ -887,7 +856,7 @@ export default function VoiceMode({
       addTurn("ai", out);
       await say(out);
     },
-    [chime, go, handleAssessmentReply, onAsk, onCancel, onClose, onCommand, say, speak, startAssessment, startBargeListener, tryOpen]
+    [chime, go, handleAssessmentReply, onAsk, onCancel, onClose, onCommand, say, speak, startAssessment, startBargeListener]
   );
 
   useEffect(() => {
@@ -1052,18 +1021,6 @@ export default function VoiceMode({
     </div>
   );
 
-  const linkButton = link && (
-    <a
-      href={link.url}
-      target="_blank"
-      rel="noopener noreferrer"
-      onClick={() => setLink(null)}
-      className="inline-flex items-center gap-1.5 rounded-full bg-sky-500 text-white px-3 py-1.5 text-xs font-medium hover:bg-sky-600 transition"
-      data-testid="voice-open-link"
-    >
-      <ExternalLink className="w-3.5 h-3.5" /> Open {link.title || "site"}
-    </a>
-  );
 
   if (compact) {
     const line = phase === "error" || phase === "unsupported" ? problem || STATUS[phase] : phase === "listening" ? heard || "Listening…" : reply || heard;
@@ -1074,7 +1031,7 @@ export default function VoiceMode({
         data-voice-phase={phase}
         data-voice-compact="true"
         data-voice-lang={lang}
-        className="fixed left-1/2 -translate-x-1/2 bottom-[10.5rem] sm:bottom-40 z-[70] w-[min(92vw,480px)] rounded-[28px] border border-zinc-800 bg-zinc-900/95 backdrop-blur-xl shadow-[0_12px_40px_rgba(0,0,0,0.45)] pl-2 pr-1.5 py-1.5 text-zinc-100 animate-[fadeUp_.2s_ease-out]"
+        className="fixed left-1/2 -translate-x-1/2 bottom-[10.5rem] sm:left-auto sm:translate-x-0 sm:right-6 sm:bottom-28 z-[70] w-[min(92vw,420px)] rounded-[28px] border border-zinc-800 bg-zinc-900/95 backdrop-blur-xl shadow-[0_12px_40px_rgba(0,0,0,0.45)] pl-2 pr-1.5 py-1.5 text-zinc-100 animate-[fadeUp_.2s_ease-out]"
       >
         <div className="flex items-center gap-3">
           <button
@@ -1116,7 +1073,6 @@ export default function VoiceMode({
             <X className="w-4 h-4" />
           </button>
         </div>
-        {linkButton && <div className="pl-12 pt-1.5 pb-1">{linkButton}</div>}
       </div>
     );
   }
@@ -1223,7 +1179,6 @@ export default function VoiceMode({
             </p>
           )}
           {notice && <p className="text-xs text-amber-400" data-testid="voice-notice">{notice}</p>}
-          {linkButton && <div>{linkButton}</div>}
           {(phase === "error" || phase === "unsupported") && (
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm text-zinc-300" role="alert" data-testid="voice-problem">
               {phase === "unsupported"

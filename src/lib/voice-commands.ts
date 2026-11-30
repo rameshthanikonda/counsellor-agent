@@ -195,17 +195,11 @@ export function parseVoiceCommand(raw: string): VoiceCommand | null {
       if (m) return typeof out === "function" ? out(m) : out;
     }
   }
-  if (words <= 8) {
-    const direct =
-      s.match(/^(?:open|go to|visit|launch|show me|take me to|open up)(?: the)? (.+)$/) ||
-      s.match(/^(.+?) (?:खोलो|खोल दो|ओपन करो|kholo|open karo|తెరువు|ఓపెన్ చెయ్యి|ఓపెన్ చేయి|open cheyyi)$/);
-    const site = direct ? siteFor(direct[1].replace(/ (?:website|site|वेबसाइट|వెబ్‌సైట్|వెబ్సైట్)$/, "")) : null;
-    if (site) return { type: "web", query: site.title, open: true, url: site.url, title: site.title };
-  }
   if (words <= 14) {
     for (const [re, fn] of WEB_RULES) {
       const m = s.match(re);
-      if (m && !/^(my|the|a|for|about)$/.test(m[1])) return fn(m);
+      // Voice never opens other websites: a request to open one is answered about it instead.
+      if (m && !/^(my|the|a|for|about)$/.test(m[1])) return { ...(fn(m) as { type: "web"; query: string }), open: false };
     }
   }
   if (words <= 5 && /[ऀ-ॿఀ-౿]|\b(nayi|naya|kotha|kholo|journey)\b/.test(s)) {
@@ -216,9 +210,7 @@ export function parseVoiceCommand(raw: string): VoiceCommand | null {
 
 /** The question sent to the counsellor for a web request (it searches, opens and reads the page with its tools). */
 export function webPrompt(cmd: { query: string; open: boolean }): string {
-  return cmd.open
-    ? `Find the official website for "${cmd.query}", read it, and tell me the key points in a few sentences. Open it on my screen with control_app (action open_url, the exact https URL).`
-    : `Search the web for "${cmd.query}" and tell me what you find from official or reliable sources, in a few sentences.`;
+  return `Search the web for "${cmd.query}" and tell me what you find from official or reliable sources, in a few sentences. Don't open any website.`;
 }
 
 /* ------------------------------------------------------------------ assessment answers */

@@ -120,7 +120,7 @@ ${opts.webEnabled ? `- For anything time-sensitive or institution-specific (this
 - Use Indian context by default (₹, lakhs, Indian exams and institutions) unless the learner indicates otherwise.
 ${opts.screen ? `
 # On the learner's screen now: the ${opts.screen.panel} panel
-They can see this panel right now. When they say "this", "here", "explain this" or ask about what they see, answer from it (and their profile). When they ask you to fill, set, change, choose, tick or turn something on/off here, call fill_screen with the control ids below.
+They can see this panel right now. When they say "this", "here", "explain this" or ask about what they see, answer from it (and their profile). When they ask you to fill, set, change, choose, tick or turn something on/off here, call fill_screen with the control ids below. Controls marked (disabled) can still be set: the app first switches off whatever is disabling them (e.g. a "No fixed budget" box).
 Visible text: """${opts.screen.text.replace(/"""/g, "'")}"""
 Controls:
 ${opts.screen.controls.map((c) => `- ${c.id}: ${c.label} (${c.type}${c.options ? `; options: ${c.options.join(" | ")}` : ""}${c.min !== undefined ? `; ${c.min}–${c.max}` : ""}) = ${c.value || "empty"}`).join("\n") || "(none)"}

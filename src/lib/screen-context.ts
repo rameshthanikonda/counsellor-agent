@@ -71,18 +71,21 @@ export function captureScreen(panelName: string | null): ScreenSnapshot | null {
   };
 
   root.querySelectorAll<HTMLElement>("input, select, textarea, [role=switch], [role=radio], button").forEach((el) => {
-    if (!visible(el) || (el as HTMLButtonElement).disabled) return;
+    if (!visible(el)) return;
     const tag = el.tagName.toLowerCase();
+    // Disabled fields are still listed (marked), because filling them may first need another control changed.
+    if ((el as HTMLButtonElement).disabled && (tag === "button" || el.getAttribute("role"))) return;
+    const dis = (el as HTMLInputElement).disabled ? " (disabled)" : "";
     const role = el.getAttribute("role");
     if (tag === "input") {
       const i = el as HTMLInputElement;
       if (["hidden", "password", "file", "submit"].includes(i.type)) return;
-      if (i.type === "checkbox") return add(el, { label: labelFor(el), type: "checkbox", value: i.checked ? "on" : "off" });
-      if (i.type === "range") return add(el, { label: labelFor(el), type: "range", value: i.value, min: Number(i.min), max: Number(i.max) });
+      if (i.type === "checkbox") return add(el, { label: labelFor(el) + dis, type: "checkbox", value: i.checked ? "on" : "off" });
+      if (i.type === "range") return add(el, { label: labelFor(el) + dis, type: "range", value: i.value, min: Number(i.min), max: Number(i.max) });
       const type = i.type === "number" ? "number" : i.type === "date" ? "date" : i.type === "time" ? "time" : "text";
-      return add(el, { label: labelFor(el), type, value: i.value });
+      return add(el, { label: labelFor(el) + dis, type, value: i.value });
     }
-    if (tag === "textarea") return add(el, { label: labelFor(el), type: "textarea", value: (el as HTMLTextAreaElement).value });
+    if (tag === "textarea") return add(el, { label: labelFor(el) + dis, type: "textarea", value: (el as HTMLTextAreaElement).value });
     if (tag === "select") {
       const s = el as HTMLSelectElement;
       return add(el, { label: labelFor(el), type: "select", value: s.options[s.selectedIndex]?.text || s.value, options: Array.from(s.options).map((o) => o.text).slice(0, 20) });
@@ -116,13 +119,30 @@ function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectE
 
 const truthy = (v: string) => /^(on|true|yes|1|enable|enabled|check|checked|select|selected)$/i.test(v.trim());
 
+const nextFrame = () => new Promise((r) => setTimeout(r, 80));
+
+/** A disabled field is usually switched off by a nearby checkbox (e.g. "No fixed budget"): untick it first. */
+async function enable(el: HTMLElement) {
+  if (!(el as HTMLInputElement).disabled) return;
+  let scope: HTMLElement | null = el.parentElement;
+  for (let i = 0; i < 3 && scope; i++, scope = scope.parentElement) {
+    const box = Array.from(scope.querySelectorAll<HTMLInputElement>("input[type=checkbox]")).find((b) => b !== el && b.checked && !b.disabled);
+    if (box) {
+      box.click();
+      await nextFrame();
+      return;
+    }
+  }
+}
+
 /** Carries out the counsellor's fill_screen steps on the controls from the last snapshot. Returns how many applied. */
-export function applyScreenSteps(steps: { id: string; value?: string }[]): number {
+export async function applyScreenSteps(steps: { id: string; value?: string }[]): Promise<number> {
   let done = 0;
   for (const step of steps.slice(0, 20)) {
     const el = lastElements.get(step.id);
     if (!el || !el.isConnected) continue;
     const v = String(step.value ?? "");
+    await enable(el);
     try {
       if (el instanceof HTMLInputElement && el.type === "checkbox") {
         if (el.checked !== truthy(v)) el.click();
@@ -145,6 +165,7 @@ export function applyScreenSteps(steps: { id: string; value?: string }[]): numbe
     } catch {
       // a control that can't be changed is skipped
     }
+    await nextFrame(); // let the screen update before the next change
   }
   return done;
 }
