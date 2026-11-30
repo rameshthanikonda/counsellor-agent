@@ -404,15 +404,40 @@ export const INTERRUPT_WORDS = /\b(stop|wait|hold on|pause|enough|excuse me|sorr
  * Is what the microphone heard while we were talking the learner (barge-in) or just our own voice echoing?
  * Echo = most recognised words also appear in what we are saying.
  */
+/** Sounds that aren't a request: fillers, noises and stray syllables the microphone picks up. */
+const FILLERS = new Set([
+  "uh", "um", "umm", "uhh", "hmm", "hm", "mm", "mmm", "ah", "aah", "oh", "ooh", "eh", "er", "erm", "huh", "ha", "haha", "hehe",
+  "a", "an", "the", "i", "so", "and", "but", "is", "it", "to", "of", "you", "yeah", "yes", "no", "okay", "ok", "hey", "hi", "hello",
+  "अं", "उम्", "हम्म", "हाँ", "हां", "आ", "ओ", "अच्छा", "ఆ", "ఓ", "హా", "అవును", "ఉమ్", "హ్మ్",
+]);
+
+/**
+ * True when what was heard is just noise or a filler ("uh", "hmm", a cough read as "the"), so the voice should
+ * keep listening instead of answering. Real commands and assessment answers are never noise (checked by the caller).
+ */
+export function isNoiseUtterance(heard: string): boolean {
+  const h = normalizeUtterance(heard);
+  if (!h) return true;
+  const words = h.split(" ").filter(Boolean);
+  const real = words.filter((w) => !FILLERS.has(w));
+  if (real.length === 0) return true;
+  // One very short stray word ("ta", "ka") is almost always noise.
+  return real.length === 1 && words.length <= 2 && real[0].length <= 2 && !/^\d+$/.test(real[0]);
+}
+
+/**
+ * Is what the microphone heard while we were talking the learner (barge-in) or just our own voice / background noise?
+ * A barge-in needs a clear stop word, or at least three real words that mostly aren't in what we're saying.
+ */
 export function isBargeIn(heard: string, speaking: string): boolean {
   const h = normalizeUtterance(heard);
   if (!h) return false;
   if (INTERRUPT_WORDS.test(h)) return true;
-  const words = h.split(" ").filter((w) => w.length > 1);
-  if (words.length < 2) return false;
+  const words = h.split(" ").filter((w) => w.length > 1 && !FILLERS.has(w));
+  if (words.length < 3) return false;
   const said = new Set(normalizeUtterance(speaking).split(" "));
   const fresh = words.filter((w) => !said.has(w)).length;
-  return fresh / words.length >= 0.5;
+  return fresh / words.length >= 0.6;
 }
 
 /**

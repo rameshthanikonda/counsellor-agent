@@ -19,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Mic, MicOff, X, Hand, RotateCcw, Maximize2, ExternalLink, Gauge, Sparkles } from "lucide-react";
 import {
   isBargeIn,
+  isNoiseUtterance,
   langInfo,
   parseAssessmentReply,
   parseVoiceCommand,
@@ -40,7 +41,7 @@ type Engine = "natural" | "device";
 
 interface RecResult {
   isFinal: boolean;
-  0: { transcript: string };
+  0: { transcript: string; confidence?: number };
 }
 interface RecEvent {
   resultIndex: number;
@@ -54,6 +55,8 @@ interface Rec {
   onresult: ((e: RecEvent) => void) | null;
   onerror: ((e: { error: string }) => void) | null;
   onend: (() => void) | null;
+  onspeechstart?: (() => void) | null;
+  onspeechend?: (() => void) | null;
   start(): void;
   stop(): void;
   abort(): void;
@@ -97,6 +100,16 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const stamp = (r: { current: number }) => {
   r.current = Date.now();
 };
+
+/**
+ * Phones and tablets (Android, iPhone, iPad) give the microphone to one user at a time: if the page keeps its own
+ * microphone stream open (for the level meter), speech recognition hears nothing. There we only ask permission.
+ */
+function isMobileDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints || 0) > 1);
+}
 
 function recognitionCtor(): RecCtor | null {
   if (typeof window === "undefined") return null;
@@ -168,6 +181,7 @@ export default function VoiceMode({
   const closedRef = useRef(false);
   const orbRef = useRef<HTMLDivElement>(null);
   const levelRef = useRef(0);
+  const speechActive = useRef(false); // phones: the recogniser says when someone is talking (no level meter)
   const naturalDownUntil = useRef(0);
   const stopAudioRef = useRef<() => void>(() => {});
   const assess = useRef<{ active: boolean; ctl: AssessmentController | null; lastSection: string }>({ active: false, ctl: null, lastSection: "" });
@@ -231,6 +245,7 @@ export default function VoiceMode({
       const p = phaseRef.current;
       const a = audio.current;
       if (p === "listening" && a.analyser) target = Math.min(1, rms(a.analyser) * 6);
+      else if (p === "listening") target = speechActive.current ? 0.45 + 0.25 * Math.sin(t / 3.1) : 0.08 + 0.05 * Math.sin(t / 12);
       else if (p === "speaking") {
         const real = a.outAnalyser ? rms(a.outAnalyser) * 5 : 0;
         target = real > 0.02 ? Math.min(1, real) : 0.35 + 0.25 * Math.sin(t / 4.2) * Math.sin(t / 9.7) + 0.15 * Math.sin(t / 2.3);
@@ -532,13 +547,22 @@ export default function VoiceMode({
     rec.interimResults = true;
     rec.maxAlternatives = 1;
     let finalText = "";
+    let confidence = 1;
     let failed = false;
+    rec.onspeechstart = () => {
+      speechActive.current = true;
+    };
+    rec.onspeechend = () => {
+      speechActive.current = false;
+    };
     rec.onresult = (e) => {
       let interim = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const r = e.results[i];
-        if (r.isFinal) finalText += r[0].transcript;
-        else interim += r[0].transcript;
+        if (r.isFinal) {
+          finalText += r[0].transcript;
+          if (typeof r[0].confidence === "number" && r[0].confidence > 0) confidence = Math.min(confidence, r[0].confidence);
+        } else interim += r[0].transcript;
       }
       lastSpeechAt.current = Date.now();
       setHeard((finalText + " " + interim).trim());
@@ -562,9 +586,22 @@ export default function VoiceMode({
     rec.onend = () => {
       if (recRef.current === rec) recRef.current = null;
       if (failed || run !== runRef.current || closedRef.current || phaseRef.current !== "listening") return;
+      speechActive.current = false;
       const said = finalText.trim();
-      if (said.length >= 2 || (said.length >= 1 && assess.current.active)) handleRef.current(said);
-      else setTimeout(() => run === runRef.current && phaseRef.current === "listening" && listenRef.current(), 150);
+      // Coughs, "hmm", background chatter: keep listening. Commands and assessment answers always count.
+      const meaningful =
+        said.length > 0 &&
+        (parseVoiceCommand(said) !== null ||
+          (assess.current.active && (() => {
+            const snap = assess.current.ctl?.snapshot();
+            return snap ? parseAssessmentReply(said, { likert: snap.likert, options: snap.options }) !== null : false;
+          })()) ||
+          (!isNoiseUtterance(said) && confidence >= 0.3));
+      if (meaningful) handleRef.current(said);
+      else {
+        if (said) setHeard("");
+        setTimeout(() => run === runRef.current && phaseRef.current === "listening" && listenRef.current(), 150);
+      }
     };
     recRef.current = rec;
     go("listening");
@@ -867,16 +904,23 @@ export default function VoiceMode({
         const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
         if (closedRef.current) return stream.getTracks().forEach((t) => t.stop());
         const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (Ctx) {
-          const ctx = new Ctx();
+        const ctx = Ctx ? new Ctx() : undefined;
+        if (ctx) {
           void ctx.resume().catch(() => {});
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 512;
-          ctx.createMediaStreamSource(stream).connect(analyser);
           a.ctx = ctx;
-          a.analyser = analyser;
         }
-        a.stream = stream;
+        if (isMobileDevice()) {
+          // Phones: permission granted; hand the microphone to speech recognition (it can't share it).
+          stream.getTracks().forEach((t) => t.stop());
+        } else {
+          if (ctx) {
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 512;
+            ctx.createMediaStreamSource(stream).connect(analyser);
+            a.analyser = analyser;
+          }
+          a.stream = stream;
+        }
       } catch (err) {
         const name = (err as { name?: string })?.name;
         if (name === "NotAllowedError" || name === "SecurityError") {

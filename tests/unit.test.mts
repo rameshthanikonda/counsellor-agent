@@ -211,3 +211,16 @@ test("voice: well-known sites and spoken domains open directly", () => {
   const v = new Set(Array.from({ length: 30 }, (_, i) => phrase("greeting", "en", { name: "" }, i / 30)));
   assert.ok(v.size >= 3, "greetings vary");
 });
+
+import { isNoiseUtterance } from "../src/lib/voice-commands";
+
+test("voice: small sounds are ignored, real questions are not", () => {
+  for (const n of ["uh", "hmm", "Um, ah", "the", "oh okay", "ta", "हम्म", "ఆ", ""]) assert.equal(isNoiseUtterance(n), true, n);
+  for (const q of ["What is BCA?", "scholarships", "salary of a nurse", "MBA", "नर्सिंग कोर्स", "నర్సింగ్ కోర్స్"]) assert.equal(isNoiseUtterance(q), false, q);
+  const speaking = "A nurse cares for patients in hospitals and clinics every day.";
+  assert.equal(isBargeIn("uh hmm", speaking), false);
+  assert.equal(isBargeIn("yes okay", speaking), false);
+  assert.equal(isBargeIn("patients in hospitals", speaking), false); // our own echo
+  assert.equal(isBargeIn("what about the salary in Chennai", speaking), true);
+  assert.equal(isBargeIn("stop", speaking), true);
+});
