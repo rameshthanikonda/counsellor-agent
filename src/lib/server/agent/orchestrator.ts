@@ -51,6 +51,27 @@ export const ChatRequestSchema = z.object({
     .object({ instrumentId: z.string().max(40), answers: z.record(z.string().max(20), z.number()), startedAt: z.string().max(40).optional(), completedAt: z.string().max(40).optional() })
     .optional(),
   stream: z.preprocess((v) => (typeof v === "boolean" ? v : undefined), z.boolean().optional()),
+  /** What the learner is looking at (the open panel's text and controls), so "explain this" / "fill this" work. */
+  screen: z
+    .object({
+      panel: z.string().max(40),
+      text: z.string().max(3000),
+      controls: z
+        .array(
+          z.object({
+            id: z.string().max(6),
+            label: z.string().max(100),
+            type: z.string().max(12),
+            value: z.string().max(300),
+            options: z.array(z.string().max(80)).max(20).optional(),
+            min: z.number().optional(),
+            max: z.number().optional(),
+          })
+        )
+        .max(40),
+    })
+    .optional()
+    .catch(undefined),
   /** The question was spoken in voice mode: answer briefly, in plain spoken language. */
   voice: z.preprocess((v) => (typeof v === "boolean" ? v : undefined), z.boolean().optional()),
   tzOffset: z.preprocess((v) => (typeof v === "number" && Number.isFinite(v) ? Math.max(-840, Math.min(840, Math.round(v))) : undefined), z.number().int().min(-840).max(840).optional()),
@@ -300,6 +321,7 @@ async function runAgentTurnInner(input: TurnInput, emit: (e: AgentEvent) => void
     ownerId,
     memoryEnabled,
     tzOffset: body.tzOffset,
+    screen: body.screen,
     progress: (label, ok = true, ms = 0) => {
       const id = crypto.randomUUID().slice(0, 8);
       steps.push({ id, tool: "web", label, ms, ok });
@@ -413,6 +435,7 @@ async function runAgentTurnInner(input: TurnInput, emit: (e: AgentEvent) => void
     memories,
     memoryEnabled,
     voice,
+    screen: body.screen,
   };
   const config: GenerateContentConfig = { systemInstruction: buildSystemPrompt(state, promptOpts), tools: [{ functionDeclarations: toolDeclarations({ ...plugins, memory: memoryEnabled }) }], temperature: 0.4 };
   // Explicit commands are deterministic: the first step must call the matching tool.

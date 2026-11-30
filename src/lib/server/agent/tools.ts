@@ -58,6 +58,8 @@ export interface ToolContext {
   deadline?: number;
   ownerId: string;
   memoryEnabled: boolean;
+  /** The panel the learner has open (text + controls), for explaining and filling it. */
+  screen?: { panel: string; text: string; controls: { id: string; label: string; type: string; value: string; options?: string[] }[] };
   /** Learner's timezone offset (minutes, Date#getTimezoneOffset) for scheduling. */
   tzOffset?: number;
   /** Report a sub-step live (e.g. each page read during research). */
@@ -623,34 +625,43 @@ export const TOOLS: ToolDef<z.ZodType>[] = [
   def({
     name: "control_app",
     description:
-      "Operate the learner's app screen for them whenever they ask you to open, show, switch, start or go to something — in any words or language. Panels: journey (progress/dashboard), followups (reminders), settings, profile, lab (Scenario Lab / what-if), plugins (connectors), humanSupport (counsellor review). Also: start a new chat, light/dark theme, open/close the sidebar, scroll to top/bottom, start the assessment, or open any website in a new tab (full https URL; for a general search use https://www.google.com/search?q=…). Never refuse a harmless request such as opening YouTube or Google.",
+      "Operate this app's screen for the learner whenever they ask you to open, show, switch, start or go to something in it — in any words or language. Panels: journey (progress/dashboard), followups (reminders), settings, profile, lab (Scenario Lab / what-if), plugins (connectors), humanSupport (counsellor review). Also: start a new chat, light/dark theme, open/close the sidebar, scroll to top/bottom, start the assessment. It cannot open other websites.",
     schema: z.object({
-      action: z.enum(["open_panel", "new_chat", "theme", "sidebar", "start_assessment", "open_url", "scroll"]),
+      action: z.enum(["open_panel", "new_chat", "theme", "sidebar", "start_assessment", "scroll"]),
       panel: z.enum(["journey", "followups", "settings", "profile", "lab", "plugins", "humanSupport"]).optional(),
       theme: z.enum(["light", "dark"]).optional(),
       open: z.boolean().optional().describe("sidebar: true to open, false to close"),
       to: z.enum(["top", "bottom"]).optional(),
-      url: z.string().max(600).optional(),
-      title: z.string().max(100).optional().describe("short site name for open_url, e.g. 'YouTube'"),
     }),
-    label: (a) => (a.action === "open_url" && a.url ? `Opening ${domainOf(a.url)}` : `Updating your screen (${a.action.replace(/_/g, " ")})`),
+    label: (a) => `Updating your screen (${a.action.replace(/_/g, " ")})`,
     run: async (args, ctx) => {
       if (args.action === "open_panel" && !args.panel) return { status: "rejected", note: "Say which panel to open." };
       if (args.action === "theme" && !args.theme) return { status: "rejected", note: "Say light or dark." };
-      if (args.action === "open_url") {
-        if (!args.url || !/^https:\/\/[^\s]+$/.test(args.url)) return { status: "rejected", note: "Only full https links can be opened." };
-        const list = (ctx.artifacts.openLinks ||= []);
-        if (list.length < 3 && !list.some((l) => l.url === args.url)) list.push({ url: args.url, title: args.title || domainOf(args.url), reason: "Opened at your request" });
-      }
       const acts = (ctx.artifacts.uiActions ||= []);
       if (acts.length < 4) acts.push(args as UiAction);
-      return {
-        status: "done_on_screen",
-        note:
-          args.action === "open_url"
-            ? "The site opens in a new tab, or an Open button appears if the browser blocks pop-ups. Say you've put it on their screen; don't claim you can see the page."
-            : "Done on the learner's screen. Confirm in a few words.",
-      };
+      return { status: "done_on_screen", note: "Done on the learner's screen. Confirm in a few words." };
+    },
+  }),
+  def({
+    name: "fill_screen",
+    description:
+      "Fill in or change controls on the panel the learner has open (listed under 'On the learner's screen now' with ids like c3): type into fields, set a slider or number, pick an option, tick or untick a box, flip a switch, or press a choice button. Use it whenever they ask you to fill, set, change, choose, select, tick, turn on/off or press something on that screen.",
+    schema: z.object({
+      steps: z
+        .array(z.object({ id: z.string().regex(/^c\d{1,2}$/), value: z.string().max(300).optional().describe("text / number / option name; 'on' or 'off' for boxes and switches; omit to press a choice button") }))
+        .min(1)
+        .max(20),
+    }),
+    label: (a) => `Filling ${a.steps.length} item${a.steps.length === 1 ? "" : "s"} on your screen`,
+    run: async (args, ctx) => {
+      const controls = ctx.screen?.controls || [];
+      if (!controls.length) return { status: "no_screen", note: "No panel is open. Ask the learner to open the screen first (you can open it with control_app)." };
+      const known = new Map(controls.map((c) => [c.id, c]));
+      const steps = args.steps.filter((s) => known.has(s.id));
+      if (!steps.length) return { status: "rejected", note: "Those control ids are not on the screen." };
+      const acts = (ctx.artifacts.uiActions ||= []);
+      acts.push({ action: "fill", steps });
+      return { status: "done_on_screen", changed: steps.map((s) => `${known.get(s.id)!.label} → ${s.value ?? "pressed"}`), note: "Tell the learner briefly what you set." };
     },
   }),
   def({

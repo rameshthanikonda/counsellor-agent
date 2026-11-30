@@ -242,13 +242,15 @@ export interface WebSource {
 
 /** Something the agent does on the learner's screen (from the control_app tool). */
 export interface UiAction {
-  action: "open_panel" | "new_chat" | "theme" | "sidebar" | "start_assessment" | "open_url" | "scroll";
+  action: "open_panel" | "new_chat" | "theme" | "sidebar" | "start_assessment" | "scroll" | "fill";
   panel?: "journey" | "followups" | "settings" | "profile" | "lab" | "plugins" | "humanSupport";
   theme?: "light" | "dark";
   open?: boolean;
   url?: string;
   title?: string;
   to?: "top" | "bottom";
+  /** fill: set these controls of the open screen (ids from the screen snapshot). */
+  steps?: { id: string; value?: string }[];
 }
 
 /** A page the agent suggests the learner opens in their own browser. */

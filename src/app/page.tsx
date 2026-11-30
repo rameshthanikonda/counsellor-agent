@@ -56,6 +56,7 @@ import Sidebar, { SavedSession } from "@/components/Sidebar";
 import { getBestHumanFemaleVoices } from "@/lib/voice-reader";
 import { useVoiceReader } from "@/lib/use-voice-reader";
 import VoiceMode from "@/components/VoiceMode";
+import { applyScreenSteps, captureScreen } from "@/lib/screen-context";
 // Password reset is disabled for now (see src/components/ForgotPassword.tsx):
 // import ForgotPassword from "@/components/ForgotPassword";
 import { langInfo, phrase, type VoiceCommand, type VoiceLang } from "@/lib/voice-commands";
@@ -300,6 +301,8 @@ export default function CareerCounsellorPage() {
   }, []);
   const sendMessageRef = useRef<(t?: string) => Promise<void>>(async () => {});
   const isLoadingRef = useRef(false);
+  // The panel on screen, for "explain this" / "fill this in" (typed or spoken).
+  const screenNameRef = useRef<string | null>(null);
   const runUiActionsRef = useRef<(actions: UiAction[]) => void>(() => {});
   useEffect(() => {
     isLoadingRef.current = isLoading;
@@ -867,6 +870,7 @@ export default function CareerCounsellorPage() {
               enabledPlugins,
               language: extra?.language || language,
               voice: extra?.voice || undefined,
+              screen: captureScreen(screenNameRef.current) || undefined,
               memoryEnabled,
               assessmentSubmission: extra?.assessmentSubmission,
               stream: true,
@@ -1498,11 +1502,24 @@ export default function CareerCounsellorPage() {
       else if (a.action === "scroll") runVoiceCommand({ type: "scroll", to: a.to === "top" ? "top" : "bottom" }, "en");
       else if (a.action === "new_chat") setTimeout(() => handleNewChat(), 1200);
       else if (a.action === "start_assessment") setTimeout(() => void sendMessage("/assess"), 300);
+      else if (a.action === "fill" && a.steps?.length) applyScreenSteps(a.steps);
     }
   };
   useEffect(() => {
     runUiActionsRef.current = runUiActions;
   });
+  useEffect(() => {
+    const names: Record<string, string> = {
+      progress: "Journey",
+      lab: "Scenario Lab",
+      followups: "Follow-ups",
+      humanSupport: "Human counsellor review",
+      plugins: "Plugins",
+      profile: "Profile",
+      settings: `Settings (${settingsTab} tab)`,
+    };
+    screenNameRef.current = activeModal && activeModal !== "login" ? names[activeModal] || activeModal : null;
+  }, [activeModal, settingsTab]);
 
   /** Waits for the counsellor's reply after message number `before` (e.g. once the assessment is submitted). */
   const waitForVoiceReply = async (before: number): Promise<string | null> => {
