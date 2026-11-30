@@ -4,7 +4,7 @@ import { z } from "zod";
 import { geminiApiKeys, generateWithFallback, geminiClient } from "./llm";
 import { toolDeclarations } from "./agent/tools";
 import { SessionState } from "../types";
-import { MemoryRecord } from "./store";
+import { MemoryRecord, addMemory, deleteMemories, listMemories } from "./store";
 import { LIVE_LANGS, LiveLang, LiveVoiceId } from "../live-voices";
 
 /**
@@ -201,6 +201,64 @@ export async function conversationContext(history: LiveHistoryTurn[]): Promise<s
     .join("\n\n");
 }
 
+export const PAST_PREFIX = "Past voice conversation";
+const KEEP_CONVERSATIONS = 8;
+
+/**
+ * Episodic memory: when a voice conversation ends, a short summary of it (topics, decisions, open threads) and
+ * any new lasting facts about the person go into their long-term memory, so the next conversation continues
+ * where this one left off. Returns how many memories were written.
+ */
+export async function rememberConversation(ownerId: string, transcript: LiveHistoryTurn[], lang?: string): Promise<number> {
+  const turns = transcript.filter((t) => one(t.text)).slice(-60);
+  if (turns.filter((t) => t.role === "user").length < 1) return 0;
+  const key = geminiApiKeys()[0];
+  if (!key) return 0;
+  const existing = await listMemories(ownerId).catch(() => [] as MemoryRecord[]);
+  const known = existing.filter((m) => !m.text.startsWith(PAST_PREFIX)).map((m) => m.text);
+  const text = turns.map((t) => `${t.role === "user" ? "Person" : "Nova"}: ${clip(one(t.text), 300)}`).join("\n").slice(-10_000);
+  const { response } = await generateWithFallback(
+    geminiClient(key),
+    `This is a spoken conversation between a person and their voice assistant Nova${lang && lang !== "en" ? " (it may be in Hindi or Telugu; write in English)" : ""}.
+Return JSON only: {"summary": string, "facts": string[]}
+- summary: at most 45 words — what they talked about, anything decided or done (opened, wrote, ran), and anything left open or promised for next time. Plain sentences, no names of the assistant.
+- facts: up to 3 NEW lasting facts about the person (name, studies, job, goals, preferences, important plans) that are not already known. Short third-person sentences. Empty if none.
+Already known: ${known.slice(0, 30).join(" | ") || "nothing"}
+
+Conversation:
+${text}`,
+    { temperature: 0.2, responseMimeType: "application/json" },
+    { timeoutMs: 9000, deadline: Date.now() + 10_000, scope: "live-remember" }
+  );
+  let parsed: { summary?: string; facts?: string[] } = {};
+  try {
+    parsed = JSON.parse((response.text || "").replace(/^```(json)?|```$/g, "").trim());
+  } catch {
+    return 0;
+  }
+  const now = new Date();
+  const day = now.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" });
+  let written = 0;
+  const summary = one(parsed.summary || "");
+  if (summary.length > 10) {
+    await addMemory({ id: `mem-${now.getTime()}-c`, ownerId, text: `${PAST_PREFIX} (${day}): ${clip(summary, 320)}`, kind: "fact", createdAt: now.toISOString() });
+    written++;
+  }
+  const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const seen = new Set(known.map(norm));
+  for (const [i, f] of (parsed.facts || []).slice(0, 3).entries()) {
+    const fact = clip(one(String(f)), 200);
+    if (fact.length < 6 || seen.has(norm(fact))) continue;
+    seen.add(norm(fact));
+    await addMemory({ id: `mem-${now.getTime()}-f${i}`, ownerId, text: fact, kind: "fact", createdAt: new Date(now.getTime() + i + 1).toISOString() });
+    written++;
+  }
+  // keep only the most recent conversation summaries
+  const past = existing.filter((m) => m.text.startsWith(PAST_PREFIX)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  for (const old of past.slice(KEEP_CONVERSATIONS - 1)) await deleteMemories(ownerId, old.id).catch(() => undefined);
+  return written;
+}
+
 function learnerSnapshot(state: SessionState): string {
   const p = state.profile || {};
   const bits: string[] = [];
@@ -276,7 +334,18 @@ ${
 
 WHAT YOU KNOW ABOUT ${name.toUpperCase()}
 ${learnerSnapshot(opts.state) || "Nothing yet."}
-${opts.memories.length ? `Saved memories: ${clip(opts.memories.slice(0, 20).map((m) => m.text).join(" | "), 1500)}` : ""}
+${(() => {
+  const facts = opts.memories.filter((m) => !m.text.startsWith(PAST_PREFIX));
+  const past = opts.memories.filter((m) => m.text.startsWith(PAST_PREFIX)).slice(0, KEEP_CONVERSATIONS);
+  return [
+    facts.length ? `Saved memories: ${clip(facts.slice(0, 25).map((m) => m.text).join(" | "), 1500)}` : "",
+    past.length
+      ? `\nYOUR RECENT CONVERSATIONS WITH THEM (most recent first) — you remember these; bring one up naturally only when it's relevant ("Last time you were working on…, how did it go?"), never recite the list:\n${clip(past.map((m) => "- " + m.text.replace(PAST_PREFIX, "").replace(/^\s*/, "")).join("\n"), 2200)}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+})()}
 ${opts.screen ? `They currently have the "${opts.screen}" panel open.` : ""}
 ${opts.context ? `\nTHIS CONVERSATION SO FAR (it was reconnected)\n${opts.context}` : ""}`.trim();
 }

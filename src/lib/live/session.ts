@@ -837,7 +837,19 @@ export class LiveConversation {
       void fetch("/api/live/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "end", seconds, turns: this.turns.length, reconnects: this.reconnects }),
+        body: JSON.stringify({
+          action: "end",
+          seconds,
+          turns: this.turns.length,
+          reconnects: this.reconnects,
+          lang: this.lang,
+          memoryEnabled: this.cb.startContext().memoryEnabled !== false,
+          // what was said, for the summary kept in long-term memory (only what they actually heard)
+          transcript: this.turns
+            .filter((t) => !t.ignored && t.text.trim())
+            .slice(-60)
+            .map((t) => ({ role: t.role, text: cleanForLang(t.text, this.lang).slice(0, 600) })),
+        }),
         keepalive: true,
       }).catch(() => undefined);
     }

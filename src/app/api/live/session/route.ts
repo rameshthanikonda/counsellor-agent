@@ -5,7 +5,7 @@ import { checkRateLimit } from "@/lib/server/security";
 import { listMemories } from "@/lib/server/store";
 import { captureServerError } from "@/lib/server/errors";
 import { cleanState } from "@/lib/server/agent/orchestrator";
-import { conversationContext, createLiveToken, LiveTurnSchema, LiveUnavailableError, liveSystemPrompt } from "@/lib/server/live";
+import { conversationContext, createLiveToken, LiveTurnSchema, LiveUnavailableError, liveSystemPrompt, rememberConversation } from "@/lib/server/live";
 import { DEFAULT_LIVE_VOICE, isLiveLang, isLiveVoice } from "@/lib/live-voices";
 import { desktopEnabled, WORKSPACE } from "@/lib/server/desktop";
 
@@ -31,6 +31,10 @@ const EndSchema = z.object({
   seconds: z.number().min(0).max(24 * 3600),
   turns: z.number().int().min(0).max(10_000),
   reconnects: z.number().int().min(0).max(1000).optional(),
+  /** what was said (for the conversation summary kept in long-term memory) */
+  transcript: z.array(LiveTurnSchema).max(80).optional().catch(undefined),
+  memoryEnabled: z.boolean().optional().catch(undefined),
+  lang: z.string().max(5).optional().catch(undefined),
 });
 
 /**
@@ -51,7 +55,15 @@ export async function POST(req: NextRequest) {
   const end = EndSchema.safeParse(raw);
   if (end.success) {
     void logUserActivity(user.id, "voice_live_end", { seconds: Math.round(end.data.seconds), turns: end.data.turns, reconnects: end.data.reconnects || 0 });
-    return NextResponse.json({ ok: true });
+    let remembered = 0;
+    if (end.data.memoryEnabled !== false && end.data.transcript?.some((t) => t.role === "user" && t.text.trim())) {
+      try {
+        remembered = await rememberConversation(ownerId, end.data.transcript, end.data.lang);
+      } catch (e) {
+        captureServerError(e, "/api/live/session#remember", user.id);
+      }
+    }
+    return NextResponse.json({ ok: true, remembered });
   }
 
   const parsed = StartSchema.safeParse(raw);
