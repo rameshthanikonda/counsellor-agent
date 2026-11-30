@@ -218,3 +218,16 @@ test("voice: small sounds are ignored, real questions are not", () => {
   assert.equal(isBargeIn("what about the salary in Chennai", speaking), true);
   assert.equal(isBargeIn("stop", speaking), true);
 });
+
+test("voice: panels open however they are phrased (real speech)", () => {
+  const cases: Array<[string, string]> = [
+    ["open the journey page", "journey"], ["Open journey page.", "journey"], ["go to journey page", "journey"],
+    ["can you open the journey page please", "journey"], ["show me the journey screen", "journey"], ["open journy", "journey"],
+    ["take me to my progress dashboard", "journey"], ["open my journey", "journey"], ["Open Journey", "journey"],
+    ["take me to the settings page", "settings"], ["open setting", "settings"], ["open scenario lab page", "lab"],
+    ["open the follow ups section", "followups"], ["navigate to my profile page", "profile"], ["open the plugins page", "plugins"],
+  ];
+  for (const [said, panel] of cases) assert.deepEqual(parseVoiceCommand(said), { type: "open", panel }, said);
+  // questions that merely mention a panel word are not commands
+  assert.equal(parseVoiceCommand("what does the progress tracker show about my plan for next year"), null);
+});

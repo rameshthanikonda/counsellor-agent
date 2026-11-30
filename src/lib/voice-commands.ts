@@ -184,16 +184,37 @@ export function siteFor(raw: string): { url: string; title: string } | null {
   return null;
 }
 
+/** Panel names as people say them, incl. common speech-recognition spellings ("journy", "setting page"). */
+const PANEL_WORDS: [RegExp, VoicePanel][] = [
+  [/\b(journey|journeys|journy|jurney|journee|progress|progress tracker|dashboard|my journey)\b/, "journey"],
+  [/\b(follow ?ups?|followups?|reminders?|automations?)\b/, "followups"],
+  [/\b(settings?|preferences)\b/, "settings"],
+  [/\b(profile|account|personali[sz]ation)\b/, "profile"],
+  [/\b(scenario ?lab|what if lab|lab|scenarios?)\b/, "lab"],
+  [/\b(plugins?|connectors?|integrations?)\b/, "plugins"],
+  [/\b(counsell?or review|human review|human counsell?or|human support)\b/, "humanSupport"],
+];
+const NAV_VERB = /\b(open|opening|show|go|goto|take|navigate|display|launch|bring|view|see|check|visit|switch|move|jump|load)\b/;
+
 /** Returns the command a phrase asks for, or null when it is a question for the counsellor. */
 export function parseVoiceCommand(raw: string): VoiceCommand | null {
-  const s = normalizeUtterance(raw);
-  if (!s) return null;
+  const s0 = normalizeUtterance(raw);
+  if (!s0) return null;
+  // "open the journey page / screen / tab / section" → "open the journey"
+  const s = s0.replace(/\s+(page|screen|tab|section|panel|window|view|option|menu|area|part)$/, "");
   const words = s.split(" ").length;
   if (words <= 9) {
-    for (const [re, out] of RULES) {
-      const m = s.match(re);
-      if (m) return typeof out === "function" ? out(m) : out;
+    // The phrase as said first ("hide the menu"), then without a trailing "page/screen/…" word.
+    for (const text of s === s0 ? [s0] : [s0, s]) {
+      for (const [re, out] of RULES) {
+        const m = text.match(re);
+        if (m) return typeof out === "function" ? out(m) : out;
+      }
     }
+  }
+  // Any short "open / show / go to … <panel>" in other words ("can you take me to my journey page now").
+  if (words <= 9 && NAV_VERB.test(s) && !/\b(website|site|youtube|google|\.com)\b/.test(s)) {
+    for (const [re, panel] of PANEL_WORDS) if (re.test(s)) return { type: "open", panel };
   }
   if (words <= 14) {
     for (const [re, fn] of WEB_RULES) {
