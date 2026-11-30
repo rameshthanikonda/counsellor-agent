@@ -44,6 +44,8 @@ interface Props {
   account: { name: string; email?: string; role: string; provider: string } | null;
   onSignIn: () => void;
   onSignOut: () => void;
+  /** Called after the account was deleted on the server. */
+  onAccountDeleted: (message: string) => void;
   onExportChats: () => void;
   onDeleteAllChats: () => void;
   chatCount: number;
@@ -368,6 +370,9 @@ export default function SettingsDialog(p: Props) {
                   <button type="button" className={btn} onClick={p.onSignIn}>Sign in</button>
                 )}
               </Row>
+              {p.account && p.account.provider !== "guest" && p.account.provider !== "counsellor-code" && (
+                <DeleteAccount needsPassword={p.account.provider === "credentials"} onDeleted={p.onAccountDeleted} />
+              )}
               <div className="py-4">
                 <div className="text-sm text-zinc-100 mb-2">How your account is protected</div>
                 <ul className="space-y-1.5 text-xs text-zinc-400 leading-relaxed">
@@ -414,6 +419,35 @@ export default function SettingsDialog(p: Props) {
                   })()
                 )}
               </div>
+              {obs && obs !== "forbidden" && (() => {
+                const e = (obs as { errors?: { last24h: number; groups: { fingerprint: string; message: string; source: string; path?: string; count: number; lastSeen: string }[] } }).errors;
+                if (!e) return null;
+                return (
+                  <div className="py-4 border-t border-zinc-800" data-testid="error-tracking">
+                    <div className="flex items-center justify-between">
+                      <div className="text-sm text-zinc-100">Error tracking</div>
+                      <div className="text-xs text-zinc-500 tabular-nums">{e.last24h} in the last 24 h</div>
+                    </div>
+                    {e.groups.length === 0 ? (
+                      <div className="mt-2 text-xs text-zinc-500">No errors recorded. 🎉</div>
+                    ) : (
+                      <ul className="mt-3 space-y-2">
+                        {e.groups.map((g) => (
+                          <li key={g.fingerprint} className="rounded-xl border border-zinc-800 px-3 py-2">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="text-xs text-zinc-200 break-words min-w-0">{g.message}</div>
+                              <span className="shrink-0 rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-300 tabular-nums">×{g.count}</span>
+                            </div>
+                            <div className="mt-1 text-[11px] text-zinc-500">
+                              {g.source} · {g.path || "unknown page"} · last {new Date(g.lastSeen).toLocaleString()}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           )}
         </section>
@@ -422,3 +456,66 @@ export default function SettingsDialog(p: Props) {
   );
 }
 
+
+/** Settings → Security → Delete account: re-enter the password (email accounts), type DELETE, confirm. */
+function DeleteAccount({ needsPassword, onDeleted }: { needsPassword: boolean; onDeleted: (message: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState("");
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const ready = typed.trim().toUpperCase() === "DELETE" && (!needsPassword || password.length > 0);
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/account", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete", confirm: typed, password: needsPassword ? password : undefined }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 200 || res.status === 207) return onDeleted(data.message || "Your account was deleted.");
+      setError(data.message || "Couldn't delete the account.");
+    } catch {
+      setError("Network error. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const field = "w-full rounded-lg border border-zinc-700 bg-black px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-zinc-500";
+  return (
+    <div className="py-4 border-b border-zinc-800" data-testid="delete-account">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <div className="text-sm text-zinc-100">Delete account</div>
+          <div className="mt-0.5 text-xs text-zinc-400 leading-relaxed">
+            Permanently deletes your account, chats, assessment results, plans, reports, memory and follow-ups. This cannot be undone.
+          </div>
+        </div>
+        {!open && (
+          <button type="button" onClick={() => setOpen(true)} className="shrink-0 px-3 py-1.5 rounded-full border border-red-900/70 text-red-400 text-xs hover:bg-red-950/40 transition cursor-pointer">
+            Delete account
+          </button>
+        )}
+      </div>
+      {open && (
+        <div className="mt-3 rounded-xl border border-red-900/60 bg-red-950/20 p-3 space-y-2.5">
+          {needsPassword && (
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Your password" aria-label="Your password" autoComplete="current-password" className={field} />
+          )}
+          <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Type DELETE to confirm" aria-label="Type DELETE to confirm" className={field} />
+          {error && <div className="text-xs text-red-300" role="alert">{error}</div>}
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => { setOpen(false); setPassword(""); setTyped(""); setError(null); }} className="px-3 py-1.5 rounded-full text-xs text-zinc-300 hover:bg-zinc-800 cursor-pointer">
+              Cancel
+            </button>
+            <button type="button" disabled={!ready || busy} onClick={() => void submit()} className="px-3 py-1.5 rounded-full bg-red-600 text-white text-xs font-medium hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer">
+              {busy ? "Deleting…" : "Delete permanently"}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

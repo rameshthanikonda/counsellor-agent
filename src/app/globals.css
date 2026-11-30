@@ -333,3 +333,9 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .vm-core, .vm-sheen, .vm-ripple, .vm-dot, .vm-dots i, .vm-cloud { animation: none !important; }
 }
+
+/* ---------- 404 page ---------- */
+.nf-spin { animation: vmSpin 24s linear infinite; }
+.nf-wobble { animation: nfWobble 3.2s ease-in-out infinite; }
+@keyframes nfWobble { 0%, 100% { rotate: -14deg; } 50% { rotate: 18deg; } }
+@media (prefers-reduced-motion: reduce) { .nf-spin, .nf-wobble { animation: none; } }

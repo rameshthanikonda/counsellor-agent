@@ -14,6 +14,7 @@ import { buildSystemPrompt } from "./prompt";
 import { groqAnswer } from "../groq";
 import { executeTool, newArtifacts, PluginKey, toolDeclarations, toolLabel, TurnArtifacts, ToolContext } from "./tools";
 import { verifyAnswer } from "./verifier";
+import { captureServerError } from "../errors";
 
 /* ------------------------------------------------------------------ */
 /* Contract                                                             */
@@ -152,6 +153,7 @@ export async function runAgentTurn(input: TurnInput, emit: (e: AgentEvent) => vo
     return r;
   } catch (err) {
     console.error("[agent] turn failed unexpectedly; answering in Limited mode:", err);
+    captureServerError(err, "agent turn");
     return safeFallback(input, emit);
   }
 }
@@ -170,6 +172,7 @@ async function safeFallback(input: TurnInput, emit: (e: AgentEvent) => void): Pr
     return { status: 200, payload };
   } catch (err) {
     console.error("[agent] limited mode also failed:", err);
+    captureServerError(err, "agent limited mode");
     reply =
       "I hit a snag answering that, but your conversation and progress are safe. Could you send your question again? Meanwhile you can take the assessment, open your shortlist or your 12-month plan from the menu.";
     const payload = { reply, offline: true, sessionState: state };
@@ -432,6 +435,7 @@ async function runAgentTurnInner(input: TurnInput, emit: (e: AgentEvent) => void
           result = await step(toolLabel(name, fc.args), name, () => executeTool(name, fc.args, ctx));
         } catch (err) {
           console.error(`[agent] tool ${name} failed:`, err);
+          captureServerError(err, `agent tool ${name}`);
           result = { status: "tool_error", note: "This tool failed; continue without it and tell the learner if it matters." };
         }
         results.push({ functionResponse: { id: fc.id, name, response: result } });

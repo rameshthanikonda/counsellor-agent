@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter, JetBrains_Mono, Source_Serif_4 } from "next/font/google";
 import "./globals.css";
 import { THEME_BOOT_SCRIPT } from "@/lib/theme-boot";
+import ErrorReporter from "@/components/ErrorReporter";
 
 const ui = Inter({ variable: "--font-ui", subsets: ["latin"], display: "swap" });
 const serif = Source_Serif_4({ variable: "--font-serif-text", subsets: ["latin"], display: "swap", weight: ["400", "500", "600"] });
@@ -18,7 +19,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
       </head>
-      <body className="h-full text-zinc-100 font-sans overflow-hidden selection:bg-emerald-500/30 selection:text-white">{children}</body>
+      <body className="h-full text-zinc-100 font-sans overflow-hidden selection:bg-emerald-500/30 selection:text-white">
+        <ErrorReporter />
+        {children}
+      </body>
     </html>
   );
 }

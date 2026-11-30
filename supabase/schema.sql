@@ -103,5 +103,37 @@ create index if not exists cc_automations_due on public.cc_automations (enabled,
 alter table public.cc_automations enable row level security;
 revoke all on public.cc_automations from anon, authenticated;
 
+-- Password reset codes (only a keyed hash of the 6-digit code is stored; 15-minute expiry, 5 attempts).
+create table if not exists public.cc_password_resets (
+  id text primary key,
+  user_id text not null,
+  code_hash text not null,
+  expires_at timestamptz not null,
+  attempts int not null default 0,
+  used boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index if not exists cc_resets_user on public.cc_password_resets (user_id, created_at desc);
+alter table public.cc_password_resets enable row level security;
+revoke all on public.cc_password_resets from anon, authenticated;
+
+-- Error tracking: browser and server errors (no message text from chats, no secrets).
+create table if not exists public.cc_error_logs (
+  id text primary key,
+  at timestamptz not null default now(),
+  source text not null check (source in ('client', 'server')),
+  fingerprint text not null,
+  message text not null,
+  stack text,
+  path text,
+  user_id text,
+  user_agent text,
+  release text
+);
+create index if not exists cc_errors_at on public.cc_error_logs (at desc);
+create index if not exists cc_errors_fp on public.cc_error_logs (fingerprint, at desc);
+alter table public.cc_error_logs enable row level security;
+revoke all on public.cc_error_logs from anon, authenticated;
+
 -- Make the new tables visible to the Supabase API immediately.
 notify pgrst, 'reload schema';

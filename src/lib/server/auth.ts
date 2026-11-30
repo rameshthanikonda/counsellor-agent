@@ -26,6 +26,14 @@ function getAuthSecret(): string {
   return "career-counsellor-dev-secret-change-in-prod-0000";
 }
 
+/** Keyed hash for one-time codes (password reset): a leaked table can't be brute-forced offline. */
+export function hashCode(code: string, purpose: string): string {
+  return crypto.createHmac("sha256", getAuthSecret()).update(`${purpose}:${code}`).digest("hex");
+}
+
+/** The account id for an email/password user (stable: derived from the email). */
+export const credentialsUserId = (email: string) => `user-${crypto.createHash("sha256").update(email.trim().toLowerCase()).digest("hex").slice(0, 24)}`;
+
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString("hex");
   const derived = crypto.scryptSync(password, salt, 64).toString("hex");

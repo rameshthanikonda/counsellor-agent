@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isCounsellor, SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/server/auth";
 import { modelStatus } from "@/lib/server/llm";
-import { listSecurityEvents, listTraces } from "@/lib/server/store";
+import { listErrorLogs, listSecurityEvents, listTraces } from "@/lib/server/store";
 
 /** Agent observability: recent runs (latency, tools, tokens, verifier flags), aggregates and security events. */
 export async function GET(req: NextRequest) {
@@ -13,6 +13,17 @@ export async function GET(req: NextRequest) {
   const pct = (p: number) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] : 0);
   const toolCounts: Record<string, number> = {};
   for (const t of traces) for (const s of t.steps) toolCounts[s.tool] = (toolCounts[s.tool] || 0) + 1;
+  // Error tracking: group recent errors by fingerprint (newest first).
+  const errors = await listErrorLogs(300);
+  const dayAgo = Date.now() - 24 * 3600_000;
+  const groups = new Map<string, { fingerprint: string; message: string; source: string; path?: string; count: number; lastSeen: string; firstSeen: string; stack?: string }>();
+  for (const e of errors) {
+    const g = groups.get(e.fingerprint);
+    if (g) {
+      g.count++;
+      if (e.at < g.firstSeen) g.firstSeen = e.at;
+    } else groups.set(e.fingerprint, { fingerprint: e.fingerprint, message: e.message, source: e.source, path: e.path, count: 1, lastSeen: e.at, firstSeen: e.at, stack: user!.role === "ADMIN" ? e.stack : undefined });
+  }
   return NextResponse.json({
     summary: {
       runs: traces.length,
@@ -26,5 +37,9 @@ export async function GET(req: NextRequest) {
     models: modelStatus(),
     traces: traces.slice(0, 50),
     security: user!.role === "ADMIN" ? await listSecurityEvents(50) : [],
+    errors: {
+      last24h: errors.filter((e) => Date.parse(e.at) >= dayAgo).length,
+      groups: [...groups.values()].slice(0, 20),
+    },
   });
 }

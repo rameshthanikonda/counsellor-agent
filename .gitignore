@@ -45,6 +45,8 @@ Thumbs.db
 .vscode/
 .vercel
 
+# Database backups contain personal data: never commit them
+backups/
 
 
 # Netlify generated files

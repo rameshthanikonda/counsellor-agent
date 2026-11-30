@@ -16,6 +16,7 @@ import {
 } from "@/lib/server/auth";
 import { checkRateLimit, getClientIp, isValidEmail, sanitizeText } from "@/lib/server/security";
 import { getUser, logSecurityEvent, saveUser } from "@/lib/server/store";
+import { captureServerError } from "@/lib/server/errors";
 
 function attachSessionCookie(res: NextResponse, user: AuthUser) {
   res.cookies.set(SESSION_COOKIE_NAME, signSessionToken(user), {
@@ -143,6 +144,7 @@ export async function POST(req: NextRequest) {
     return attachSessionCookie(NextResponse.json({ user, created: true }), user);
   } catch (err) {
     console.error("[auth] error:", err);
+    captureServerError(err, "POST /api/auth");
     return fail(500, "AUTH_ERROR", "Sign-in failed due to a server error. Please try again.");
   }
 }

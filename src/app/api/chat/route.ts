@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { ChatRequestSchema, runAgentTurn, AgentEvent } from "@/lib/server/agent/orchestrator";
 import { isSignedInOwner, resolveOwner } from "@/lib/server/auth";
 import { checkRateLimit, getClientIp } from "@/lib/server/security";
+import { captureServerError } from "@/lib/server/errors";
 
 export const maxDuration = 60;
 
@@ -74,6 +75,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ...payload, guestRemaining }, { status });
     } catch (err) {
       console.error("[chat] turn failed:", err);
+      captureServerError(err, "POST /api/chat");
       return NextResponse.json({ error: "SERVER_ERROR", message: "Something went wrong on our side. Please try again." }, { status: 500 });
     }
   }
@@ -99,6 +101,7 @@ export async function POST(req: NextRequest) {
         send(status === 200 ? "final" : "error", { status, ...payload, guestRemaining });
       } catch (err) {
         console.error("[chat] stream turn failed:", err);
+        captureServerError(err, "POST /api/chat (stream)");
         send("error", { status: 500, error: "SERVER_ERROR", message: "Something went wrong on our side. Please try again." });
       } finally {
         clearInterval(keepAlive);

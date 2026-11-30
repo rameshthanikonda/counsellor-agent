@@ -56,6 +56,7 @@ import Sidebar, { SavedSession } from "@/components/Sidebar";
 import { getBestHumanFemaleVoices } from "@/lib/voice-reader";
 import { useVoiceReader } from "@/lib/use-voice-reader";
 import VoiceMode from "@/components/VoiceMode";
+import ForgotPassword from "@/components/ForgotPassword";
 import { langInfo, phrase, type VoiceCommand, type VoiceLang } from "@/lib/voice-commands";
 import { DEFAULT_VOICE, READER_SPEEDS, isReaderVoice } from "@/lib/voices";
 import ActivityTrace, { ActivityStep } from "@/components/ActivityTrace";
@@ -253,6 +254,7 @@ export default function CareerCounsellorPage() {
   const [loginPassword, setLoginPassword] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
+  const [resetMode, setResetMode] = useState(false);
   const [cookieConsentAccepted, setCookieConsentAccepted] = useState(true);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const [enabledPlugins, setEnabledPlugins] = useState<Record<string, boolean>>({
@@ -281,6 +283,21 @@ export default function CareerCounsellorPage() {
     messagesRef.current = messages;
   }, [messages]);
 
+  // Links from other pages (e.g. the 404 page): ?open=journey or ?prompt=/assess
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const open = q.get("open");
+    const prompt = q.get("prompt");
+    if (!open && !prompt) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    const t = setTimeout(() => {
+      if (open === "journey") setActiveModal("progress");
+      else if (open === "followups") setActiveModal("followups");
+      if (prompt === "/assess") void sendMessageRef.current("/assess");
+    }, 700);
+    return () => clearTimeout(t);
+  }, []);
+  const sendMessageRef = useRef<(t?: string) => Promise<void>>(async () => {});
   const isLoadingRef = useRef(false);
   const runUiActionsRef = useRef<(actions: UiAction[]) => void>(() => {});
   useEffect(() => {
@@ -1154,6 +1171,10 @@ export default function CareerCounsellorPage() {
 
     await executeSend(content, pendingAttachments);
   };
+
+  useEffect(() => {
+    sendMessageRef.current = sendMessage;
+  });
 
   const saveApiKey = () => {
     const cleaned = tempKey.trim();
@@ -2293,7 +2314,20 @@ export default function CareerCounsellorPage() {
               </div>
             )}
 
-            {activeModal === "login" && (
+            {activeModal === "login" && resetMode && (
+              <ForgotPassword
+                initialEmail={loginEmail}
+                onBack={() => setResetMode(false)}
+                onDone={(u) => {
+                  setResetMode(false);
+                  setAuthUser(u);
+                  setLoginPassword("");
+                  setActiveModal(null);
+                  void switchUserWorkspace(u.id);
+                }}
+              />
+            )}
+            {activeModal === "login" && !resetMode && (
               <div className="space-y-4 text-xs">
                 <p className="text-zinc-400 text-center text-xs leading-relaxed">
                   You’ll get smarter responses and can save your counselling progress.
@@ -2370,6 +2404,11 @@ export default function CareerCounsellorPage() {
                   >
                     {authLoading ? "Signing in..." : "Continue"}
                   </button>
+                  <div className="text-center">
+                    <button type="button" onClick={() => { setAuthError(null); setResetMode(true); }} className="text-[11px] text-zinc-400 hover:text-zinc-100 underline-offset-2 hover:underline cursor-pointer">
+                      Forgot password?
+                    </button>
+                  </div>
                 </form>
                 <p className="text-center text-[11px] text-zinc-500">
                   New here? Enter your email and a password to create an account.
@@ -2420,6 +2459,25 @@ export default function CareerCounsellorPage() {
           profile={sessionState.profile}
           account={authUser}
           onSignIn={() => setActiveModal("login")}
+          onAccountDeleted={(message) => {
+            const id = authUserIdRef.current;
+            try {
+              for (let i = localStorage.length - 1; i >= 0; i--) {
+                const k = localStorage.key(i);
+                if (k && id && k.includes(id)) localStorage.removeItem(k);
+              }
+            } catch {
+              // storage unavailable
+            }
+            setActiveModal(null);
+            void (async () => {
+              await signOutFirebase().catch(() => {});
+              setAuthUser(null);
+              setUserMenuOpen(false);
+              await switchUserWorkspace(null);
+              setErrorBanner(message);
+            })();
+          }}
           onSignOut={() => {
             setActiveModal(null);
             void handleLogout();

@@ -6,6 +6,7 @@ import { getAppConfig } from "@/lib/server/repository";
 import { deleteAutomation, getAutomation, listAutomations, saveSnapshot } from "@/lib/server/store";
 import { AutomationError, createAutomation, runAutomation, runDue, updateAutomation } from "@/lib/server/automations";
 import { SessionState } from "@/lib/types";
+import { captureServerError } from "@/lib/server/errors";
 
 export const maxDuration = 60;
 
@@ -78,6 +79,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     if (err instanceof AutomationError) return NextResponse.json({ error: err.code, message: err.message }, { status: err.code === "NOT_FOUND" ? 404 : 400 });
     console.error("[automations]", err);
+    captureServerError(err, "/api/automations");
     return NextResponse.json({ error: "SERVER_ERROR", message: "Something went wrong. Please try again." }, { status: 500 });
   }
 }

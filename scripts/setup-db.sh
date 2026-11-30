@@ -35,7 +35,7 @@ fi
 echo "→ Verifying tables through the API…"
 KEY=$(get SUPABASE_SERVICE_ROLE_KEY)
 ok=1
-for t in cc_users cc_counselling_sessions cc_report_reviews cc_feedback cc_activity_logs cc_memories cc_automations; do
+for t in cc_users cc_counselling_sessions cc_report_reviews cc_feedback cc_activity_logs cc_memories cc_automations cc_password_resets cc_error_logs; do
   code=$(curl -s -o /dev/null -w "%{http_code}" "$URL/rest/v1/$t?select=*&limit=1" -H "apikey: $KEY" -H "Authorization: Bearer $KEY")
   printf "  %-26s %s\n" "$t" "$([ "$code" = 200 ] && echo ready || { ok=0; echo "missing ($code)"; })"
 done

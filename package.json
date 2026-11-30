@@ -11,7 +11,9 @@
     "eval": "python3 evals/run_evals.py",
     "audit": "npm audit --omit=dev",
     "test": "node --experimental-transform-types --no-warnings --import ./tests/resolve-ts.mjs --test tests/*.test.mts",
-    "db:setup": "bash scripts/setup-db.sh"
+    "db:setup": "bash scripts/setup-db.sh",
+    "db:backup": "node scripts/db-backup.mjs",
+    "db:restore": "node scripts/db-restore.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

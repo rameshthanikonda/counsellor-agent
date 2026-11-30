@@ -121,6 +121,8 @@ interface FileDb {
   automations: Automation[];
   /** Latest session snapshot per owner, used by scheduled runs when the learner is away. */
   snapshots: Record<string, { state: SessionState; at: string }>;
+  resets: PasswordReset[];
+  errors: ErrorLog[];
 }
 
 export interface SecurityEvent {
@@ -147,9 +149,11 @@ async function readDb(): Promise<FileDb> {
       security: parsed.security || [],
       automations: parsed.automations || [],
       snapshots: parsed.snapshots || {},
+      resets: parsed.resets || [],
+      errors: parsed.errors || [],
     };
   } catch {
-    return { reviews: {}, feedback: [], users: {}, memories: [], traces: [], security: [], automations: [], snapshots: {} };
+    return { reviews: {}, feedback: [], users: {}, memories: [], traces: [], security: [], automations: [], snapshots: {}, resets: [], errors: [] };
   }
 }
 
@@ -477,4 +481,158 @@ export async function saveSnapshot(ownerId: string, state: SessionState): Promis
 
 export async function getSnapshot(ownerId: string): Promise<SessionState | null> {
   return (await readDb()).snapshots[ownerId]?.state || null;
+}
+
+/* ----------------------------- Password reset codes ----------------------------- */
+
+export interface PasswordReset {
+  id: string;
+  userId: string;
+  codeHash: string;
+  expiresAt: string;
+  attempts: number;
+  used: boolean;
+  createdAt: string;
+}
+
+/** Stores a new reset code for a user and invalidates any earlier ones. */
+export async function createPasswordReset(r: PasswordReset): Promise<void> {
+  const client = supabase();
+  if (client) {
+    await client.from("cc_password_resets").update({ used: true }).eq("user_id", r.userId).eq("used", false);
+    const { error } = await client.from("cc_password_resets").insert({
+      id: r.id, user_id: r.userId, code_hash: r.codeHash, expires_at: r.expiresAt, attempts: 0, used: false, created_at: r.createdAt,
+    });
+    if (!error) return;
+    onSbError(error);
+  }
+  await mutateDb((db) => {
+    db.resets = [...db.resets.map((x) => (x.userId === r.userId ? { ...x, used: true } : x)), r].slice(-500);
+  });
+}
+
+/** The newest unused reset for a user (may be expired). */
+export async function latestPasswordReset(userId: string): Promise<PasswordReset | null> {
+  const client = supabase();
+  if (client) {
+    const { data, error } = await client
+      .from("cc_password_resets").select("*").eq("user_id", userId).eq("used", false)
+      .order("created_at", { ascending: false }).limit(1).maybeSingle();
+    if (!error) {
+      return data
+        ? { id: data.id, userId: data.user_id, codeHash: data.code_hash, expiresAt: data.expires_at, attempts: data.attempts, used: data.used, createdAt: data.created_at }
+        : null;
+    }
+    onSbError(error);
+  }
+  const db = await readDb();
+  return [...db.resets].reverse().find((x) => x.userId === userId && !x.used) || null;
+}
+
+/** How many reset codes were requested for a user since `sinceIso` (abuse limit). */
+export async function countPasswordResets(userId: string, sinceIso: string): Promise<number> {
+  const client = supabase();
+  if (client) {
+    const { count, error } = await client.from("cc_password_resets").select("id", { count: "exact", head: true }).eq("user_id", userId).gte("created_at", sinceIso);
+    if (!error) return count || 0;
+    onSbError(error);
+  }
+  const db = await readDb();
+  return db.resets.filter((x) => x.userId === userId && x.createdAt >= sinceIso).length;
+}
+
+export async function updatePasswordReset(id: string, patch: { attempts?: number; used?: boolean }): Promise<void> {
+  const client = supabase();
+  if (client) {
+    const { error } = await client.from("cc_password_resets").update(patch).eq("id", id);
+    if (!error) return;
+    onSbError(error);
+  }
+  await mutateDb((db) => {
+    db.resets = db.resets.map((x) => (x.id === id ? { ...x, ...patch } : x));
+  });
+}
+
+/* ----------------------------- Account deletion ----------------------------- */
+
+/**
+ * Permanently deletes a user and everything stored for them: account, chats, reports sent for review,
+ * feedback, activity log, memory, follow-ups, reset codes and the follow-up snapshot.
+ */
+export async function deleteUserData(userId: string): Promise<{ ok: boolean; failed: string[] }> {
+  const owner = `user:${userId}`;
+  const failed: string[] = [];
+  const client = supabase();
+  if (client) {
+    const steps: [string, string, string][] = [
+      ["cc_counselling_sessions", "user_id", userId],
+      ["cc_report_reviews", "user_id", userId],
+      ["cc_feedback", "user_id", userId],
+      ["cc_activity_logs", "user_id", userId],
+      ["cc_memories", "owner_id", owner],
+      ["cc_automations", "owner_id", owner],
+      ["cc_password_resets", "user_id", userId],
+      ["cc_error_logs", "user_id", userId],
+      ["cc_users", "id", userId],
+    ];
+    for (const [table, col, val] of steps) {
+      const { error } = await client.from(table).delete().eq(col, val);
+      if (error && !isMissingTable(error)) failed.push(table);
+    }
+  }
+  await mutateDb((db) => {
+    delete db.users[userId];
+    db.memories = db.memories.filter((x) => x.ownerId !== owner);
+    db.automations = db.automations.filter((x) => x.ownerId !== owner);
+    db.feedback = db.feedback.filter((x) => x.userId !== userId);
+    db.resets = db.resets.filter((x) => x.userId !== userId);
+    db.errors = db.errors.filter((x) => x.userId !== userId);
+    for (const [id, r] of Object.entries(db.reviews)) if (r.userId === userId) delete db.reviews[id];
+    delete db.snapshots[owner];
+  });
+  return { ok: failed.length === 0, failed };
+}
+
+/* ----------------------------- Error tracking ----------------------------- */
+
+export interface ErrorLog {
+  id: string;
+  at: string;
+  source: "client" | "server";
+  fingerprint: string;
+  message: string;
+  stack?: string;
+  path?: string;
+  userId?: string;
+  userAgent?: string;
+  release?: string;
+}
+
+export async function addErrorLog(e: ErrorLog): Promise<void> {
+  const client = supabase();
+  if (client) {
+    const { error } = await client.from("cc_error_logs").insert({
+      id: e.id, at: e.at, source: e.source, fingerprint: e.fingerprint, message: e.message, stack: e.stack ?? null,
+      path: e.path ?? null, user_id: e.userId ?? null, user_agent: e.userAgent ?? null, release: e.release ?? null,
+    });
+    if (!error) return;
+    if (!isMissingTable(error)) console.error("[store] error log insert failed:", error.message);
+  }
+  await mutateDb((db) => {
+    db.errors = [...db.errors, e].slice(-1000);
+  }).catch(() => undefined);
+}
+
+export async function listErrorLogs(limit = 300): Promise<ErrorLog[]> {
+  const client = supabase();
+  if (client) {
+    const { data, error } = await client.from("cc_error_logs").select("*").order("at", { ascending: false }).limit(limit);
+    if (!error && data) {
+      return data.map((d) => ({
+        id: d.id, at: d.at, source: d.source, fingerprint: d.fingerprint, message: d.message, stack: d.stack ?? undefined,
+        path: d.path ?? undefined, userId: d.user_id ?? undefined, userAgent: d.user_agent ?? undefined, release: d.release ?? undefined,
+      }));
+    }
+  }
+  return (await readDb()).errors.slice(-limit).reverse();
 }
