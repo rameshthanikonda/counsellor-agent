@@ -190,7 +190,7 @@ export default function Sidebar({
       {/* Mobile backdrop */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-30 bg-black/75 backdrop-blur-xs md:hidden transition-opacity"
+          className="fixed inset-0 z-30 bg-black/75 md:hidden transition-opacity"
           onClick={onCloseMobile}
           aria-hidden="true"
         />

@@ -33,18 +33,18 @@ function pcmToWav(pcm: Buffer, sampleRate: number, channels = 1): Buffer {
  */
 export async function POST(req: NextRequest) {
   const rl = checkRateLimit(`tts:${getClientIp(req.headers)}`, 60, 60_000);
-  if (!rl.allowed) return NextResponse.json({ error: "RATE_LIMITED" }, { status: 429 });
+  if (!rl.allowed) return NextResponse.json({ error: "RATE_LIMITED", message: "Too many requests. Please wait a minute and try again." }, { status: 429 });
   const apiKey = geminiApiKey();
-  if (!apiKey) return NextResponse.json({ error: "TTS_UNAVAILABLE" }, { status: 503 });
+  if (!apiKey) return NextResponse.json({ error: "TTS_UNAVAILABLE", message: "The natural voice isn't available right now; the device voice will be used." }, { status: 503 });
 
   let body: { text?: unknown; voice?: unknown };
   try {
     body = await req.json();
   } catch {
-    return NextResponse.json({ error: "INVALID_REQUEST" }, { status: 400 });
+    return NextResponse.json({ error: "INVALID_REQUEST", message: "That request couldn't be read. Please try again." }, { status: 400 });
   }
   const text = sanitizeText(body.text, 2400).trim();
-  if (!text) return NextResponse.json({ error: "EMPTY_TEXT" }, { status: 400 });
+  if (!text) return NextResponse.json({ error: "EMPTY_TEXT", message: "There's nothing to read aloud." }, { status: 400 });
   const voiceName = isReaderVoice(body.voice) ? body.voice : VOICE();
 
   // Send only the words shown in the chat. A spoken "style direction" in front of the text was
@@ -66,6 +66,6 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     console.warn("[tts] unavailable:", err instanceof Error ? err.message : err);
-    return NextResponse.json({ error: "TTS_UNAVAILABLE" }, { status: 503 });
+    return NextResponse.json({ error: "TTS_UNAVAILABLE", message: "The natural voice isn't available right now; the device voice will be used." }, { status: 503 });
   }
 }

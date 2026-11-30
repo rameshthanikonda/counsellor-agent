@@ -501,9 +501,35 @@ export default function CareerCounsellorPage() {
     };
   }, []);
 
+  // Stick to the newest message only while the learner is already at the bottom: scrolling up to read is never
+  // fought by the auto-scroll (instant, not "smooth", which stutters on phones).
+  const chatScrollRef = useRef<HTMLElement>(null);
+  const atBottomRef = useRef(true);
+  const onChatScroll = () => {
+    const el = chatScrollRef.current;
+    if (el) atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+  };
+  const scrollToBottom = (force = false) => {
+    const el = chatScrollRef.current;
+    if (!el || (!force && !atBottomRef.current)) return;
+    requestAnimationFrame(() => {
+      el.scrollTop = el.scrollHeight;
+      atBottomRef.current = true;
+    });
+  };
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, isLoading]);
+    scrollToBottom();
+  }, [messages, isLoading, live?.text]);
+  // Content that grows after rendering (lazy rows, images, charts, streamed text) keeps the newest message in view.
+  useEffect(() => {
+    const el = chatScrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (atBottomRef.current) el.scrollTop = el.scrollHeight;
+    });
+    Array.from(el.children).forEach((c) => ro.observe(c));
+    return () => ro.disconnect();
+  }, []);
 
   const persistSessions = (next: SavedSession[]) => {
     setSessions(next);
@@ -695,6 +721,7 @@ export default function CareerCounsellorPage() {
 
   const handleSelectSession = (id: string) => {
     stopSpeaking();
+    atBottomRef.current = true; // open a chat at its newest message
     const target = sessions.find((s) => s.id === id);
     if (!target) return;
     activeSessionIdRef.current = target.id;
@@ -781,12 +808,14 @@ export default function CareerCounsellorPage() {
     const updatedMessages = [...currentMessages, userMsg];
     messagesRef.current = updatedMessages;
     setMessages(updatedMessages);
+    scrollToBottom(true); // the learner just asked: always show their message and the answer
     syncCurrentSession(updatedMessages, currentState);
 
     setIsLoading(true);
     const controller = new AbortController();
     abortControllerRef.current = controller;
     let timedOut = false;
+    let liveFrame = 0;
 
     setLive({ text: "", steps: [] });
     // Send a compact history: the server only reads the last 40 messages, and old file bytes are never needed again.
@@ -881,7 +910,13 @@ export default function CareerCounsellorPage() {
               else if (event === "replace") text = String(payload.text ?? "");
               else if (event === "final") data = payload;
               else if (event === "error") failure = String(payload.message || "error");
-              setLive({ text, steps });
+              // One screen update per frame, however fast words arrive (smooth on phones).
+              if (!liveFrame) {
+                liveFrame = requestAnimationFrame(() => {
+                  liveFrame = 0;
+                  setLive({ text, steps });
+                });
+              }
               if (event === "delta" || event === "replace") extra?.onDelta?.(text);
             }
           }
@@ -957,6 +992,7 @@ export default function CareerCounsellorPage() {
         syncCurrentSession(finalMessages, currentState);
       }
     } finally {
+      if (liveFrame) cancelAnimationFrame(liveFrame);
       abortControllerRef.current = null;
       setLive(null);
       setIsLoading(false);
@@ -1580,181 +1616,20 @@ export default function CareerCounsellorPage() {
       ? appConfig.slashCommands.filter((s) => s.cmd.startsWith(input.toLowerCase()))
       : [];
 
-  return (
-    <div className="flex h-screen w-full overflow-hidden text-zinc-100">
-      {/* Sidebar */}
-      <Sidebar
-        desktopOpen={desktopSidebarOpen}
-        mobileOpen={mobileSidebarOpen}
-        onCloseMobile={() => setMobileSidebarOpen(false)}
-        onToggleDesktop={() => setDesktopSidebarOpen((prev) => !prev)}
-        sessions={sessions}
-        activeSessionId={activeSessionId}
-        onSelectSession={handleSelectSession}
-        onPinSession={handlePinSession}
-        onRenameSession={handleRenameSession}
-        onDeleteSession={handleDeleteSession}
-        onNewChat={handleNewChat}
-        onQuickPrompt={(prompt) => sendMessage(prompt)}
-        onOpenProfile={() => {
-          setSettingsTab("personalization");
-          setActiveModal("settings");
-        }}
-        onOpenLab={() => setActiveModal("lab")}
-        onOpenPlugins={() => {
-          setSettingsTab("connectors");
-          setActiveModal("settings");
-        }}
-        onOpenProgress={() => setActiveModal("progress")}
-        onOpenFollowUps={() => setActiveModal("followups")}
-        followUpCount={automations.filter((x) => x.enabled).length}
-        onOpenHumanSupport={() => setActiveModal("humanSupport")}
-      />
-
-      {/* Main Chat Area */}
-      <div className="flex-1 flex flex-col min-w-0 h-full">
-        {/* Top bar */}
-        <header className="shrink-0 h-14 px-3 sm:px-4 flex items-center justify-between z-10">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileSidebarOpen(true)}
-              className="md:hidden p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 transition cursor-pointer"
-              aria-label="Open menu"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            {!desktopSidebarOpen && (
-              <div className="hidden md:flex items-center gap-0.5">
-                <button type="button" onClick={() => setDesktopSidebarOpen(true)} className="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 transition cursor-pointer" aria-label="Open sidebar" title="Open sidebar">
-                  <PanelLeftOpen className="w-4 h-4" />
-                </button>
-                <button type="button" onClick={handleNewChat} className="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 transition cursor-pointer" aria-label="New chat" title="New chat">
-                  <SquarePen className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-            <div className="flex items-center gap-2 min-w-0 pl-1">
-              <span className="text-[17px] font-semibold text-zinc-100 whitespace-nowrap">Career Counsellor</span>
-              {messages.length > 0 && currentStage && (
-                <span className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-zinc-800 text-xs text-zinc-300 whitespace-nowrap">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  Stage {currentStage.index + 1} of 6 · {currentStage.label}
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setActiveModal("progress")}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-zinc-700 text-sm text-zinc-200 hover:bg-zinc-800 transition cursor-pointer"
-            >
-              <BarChart3 className="w-4 h-4" /> Journey
-            </button>
-            <button
-              type="button"
-              onClick={() => theme.setTheme(theme.resolved === "dark" ? "light" : "dark")}
-              aria-label={theme.resolved === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-              title={theme.resolved === "dark" ? "Light mode" : "Dark mode"}
-              className="w-9 h-9 inline-flex items-center justify-center rounded-full text-zinc-300 hover:bg-zinc-800 transition cursor-pointer"
-            >
-              {theme.resolved === "dark" ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
-            </button>
-            <NotificationCenter
-              notices={notices}
-              storageKey={`cc_notices_${authUser?.id || "guest"}`}
-              onAction={handleNoticeAction}
-              onOpen={handleNoticeOpen}
-            />
-            {authUser ? (
-              <div ref={userMenuRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setUserMenuOpen((prev) => !prev)}
-                  className="w-8 h-8 rounded-full bg-zinc-800 text-zinc-100 text-sm font-medium flex items-center justify-center hover:bg-zinc-700 transition cursor-pointer"
-                  aria-label="Account menu"
-                >
-                  {authUser.name.charAt(0).toUpperCase()}
-                </button>
-                {userMenuOpen && (
-                  <div className="absolute right-0 mt-2 w-60 rounded-xl border border-zinc-800 bg-zinc-900 shadow-2xl p-1.5 z-30">
-                    <div className="px-3 py-2 border-b border-zinc-800 mb-1">
-                      <div className="text-sm text-zinc-100 truncate">{authUser.name}</div>
-                      <div className="text-xs text-zinc-500 truncate">{authUser.email || authUser.provider}</div>
-                    </div>
-                    <button type="button" onClick={() => { setUserMenuOpen(false); setSettingsTab("general"); setActiveModal("settings"); }} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800 transition cursor-pointer">
-                      <Settings className="w-4 h-4" /> Settings
-                    </button>
-                    <button type="button" onClick={() => void handleLogout()} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800 transition cursor-pointer">
-                      <LogOut className="w-4 h-4" /> Sign out
-                    </button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthError(null);
-                  setActiveModal("login");
-                }}
-                className="px-4 py-1.5 rounded-full bg-white text-black hover:bg-zinc-200 text-sm font-medium transition cursor-pointer"
-              >
-                Log in
-              </button>
-            )}
-          </div>
-        </header>
-
-        {/* Scrollable Chat Stream */}
-        <main data-chat-scroll className="flex-1 overflow-y-auto px-5 sm:px-8 scroll-smooth">
-          <div className="max-w-3xl mx-auto py-8">
-            {messages.length === 0 ? (
-              <div className="flex flex-col items-center justify-center min-h-[62vh] text-center px-2">
-                <h1 className="font-display text-[32px] sm:text-[38px] font-normal tracking-tight text-zinc-100 animate-fade-up">
-                  {greeting}
-                </h1>
-                <p className="mt-3 text-[15px] text-zinc-400 max-w-md leading-relaxed animate-fade-up" style={{ animationDelay: "60ms" }}>
-                  Tell me where you are today. I&apos;ll help you choose the right course or career and turn it into a plan you can follow.
-                </p>
-                <div className="mt-8 flex flex-wrap justify-center gap-2 max-w-2xl">
-                  {appConfig.starters.map((item, idx) => {
-                    const Icon = STARTER_ICONS[item.icon] || Sparkles;
-                    const tint = CHIP_TINTS[idx % CHIP_TINTS.length];
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        title={item.desc}
-                        onClick={() => sendMessage(item.prompt)}
-                        style={{ animationDelay: `${100 + idx * 50}ms` }}
-                        className="animate-fade-up inline-flex items-center gap-2 px-4 py-2.5 rounded-full border border-zinc-700/80 bg-transparent hover:bg-zinc-800 text-sm text-zinc-300 hover:text-zinc-100 transition cursor-pointer"
-                      >
-                        <span className="inline-flex" style={{ color: tint }}>
-                          <Icon className="w-4 h-4" />
-                        </span>
-                        {item.title}
-                      </button>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    onClick={() => setActiveModal("lab")}
-                    style={{ animationDelay: "320ms" }}
-                    className="animate-fade-up inline-flex items-center gap-2 px-4 py-2.5 rounded-full border border-zinc-700/80 hover:bg-zinc-800 text-sm text-zinc-300 hover:text-zinc-100 transition cursor-pointer"
-                  >
-                    <FlaskConical className="w-4 h-4" style={{ color: CHIP_TINTS[2] }} /> Scenario Lab
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-8 pb-8">
-                {messages.map((msg) => (
+  // The message list only re-renders when messages (or what they show) change — not on every streamed word,
+  // keystroke or menu toggle. Handlers are read through a ref so they never break the memo.
+  const H = useRef({ handleCopyMessage, handleReportUpdated, handleToggleTask, retryLast, sendMessage, submitAssessment, voice });
+  useEffect(() => {
+    H.current = { handleCopyMessage, handleReportUpdated, handleToggleTask, retryLast, sendMessage, submitAssessment, voice };
+  });
+  const voiceSpeakingId = voice.speakingId;
+  const voiceStatus = voice.status;
+  const messageList = useMemo(
+    () =>
+      messages.map((msg) => (
                   <div
                     key={msg.id}
-                    className={`group flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+                    className={`msg-row group flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
                   >
 
                     <div
@@ -1820,7 +1695,7 @@ export default function CareerCounsellorPage() {
                             <div className="flex justify-end pt-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
                               <button
                                 type="button"
-                                onClick={() => handleCopyMessage(msg.id, msg.content)}
+                                onClick={() => H.current.handleCopyMessage(msg.id, msg.content)}
                                 className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-white cursor-pointer"
                                 title="Copy prompt"
                               >
@@ -1859,14 +1734,14 @@ export default function CareerCounsellorPage() {
                               completed={messages
                                 .slice(messages.findIndex((m) => m.id === msg.id) + 1)
                                 .some((m) => m.assessmentResult || m.showPsychometricWidget)}
-                              onSubmit={submitAssessment}
+                              onSubmit={(sub) => H.current.submitAssessment(sub)}
                             />
                           )}
 
                           {msg.assessmentResult && <AssessmentResultCard scores={msg.assessmentResult} />}
 
                           {msg.shortlistedPreview && msg.shortlistedPreview.length > 0 && (
-                            <OptionsTable options={msg.shortlistedPreview} mode="shortlist" onAction={(prompt) => void sendMessage(prompt)} />
+                            <OptionsTable options={msg.shortlistedPreview} mode="shortlist" onAction={(prompt) => void H.current.sendMessage(prompt)} />
                           )}
 
                           {msg.comparisonData && (
@@ -1875,7 +1750,7 @@ export default function CareerCounsellorPage() {
 
                           {msg.actionPlanData &&
                             (msg.id === latestPlanMessageId && sessionState.actionPlan ? (
-                              <RoadmapFlowchart milestones={sessionState.actionPlan} meta={sessionState.planMeta || msg.planMeta} onToggleTask={handleToggleTask} />
+                              <RoadmapFlowchart milestones={sessionState.actionPlan} meta={sessionState.planMeta || msg.planMeta} onToggleTask={(...a) => H.current.handleToggleTask(...a)} />
                             ) : (
                               <RoadmapFlowchart milestones={msg.actionPlanData} meta={msg.planMeta} />
                             ))}
@@ -1885,7 +1760,7 @@ export default function CareerCounsellorPage() {
                               report={msg.reportData}
                               sessionId={activeSessionId}
                               sessionState={sessionState}
-                              onReportUpdated={handleReportUpdated}
+                              onReportUpdated={(r) => H.current.handleReportUpdated(r)}
                             />
                           )}
 
@@ -1901,42 +1776,42 @@ export default function CareerCounsellorPage() {
                           >
                             {[
                               ...(msg.offline && msg.id === messages[messages.length - 1]?.id
-                                ? [{ key: "retry", label: "Retry", icon: <RotateCcw className="w-4 h-4" />, onClick: retryLast }]
+                                ? [{ key: "retry", label: "Retry", icon: <RotateCcw className="w-4 h-4" />, onClick: () => H.current.retryLast() }]
                                 : []),
                               {
                                 key: "copy",
                                 label: copiedId === msg.id ? "Copied" : "Copy",
                                 icon: copiedId === msg.id ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />,
-                                onClick: () => void handleCopyMessage(msg.id, msg.content),
+                                onClick: () => void H.current.handleCopyMessage(msg.id, msg.content),
                               },
                               {
                                 key: "read",
-                                label: voice.speakingId === msg.id ? "Stop reading" : "Read aloud",
+                                label: voiceSpeakingId === msg.id ? "Stop reading" : "Read aloud",
                                 icon:
-                                  voice.speakingId === msg.id ? (
-                                    voice.status === "loading" ? (
+                                  voiceSpeakingId === msg.id ? (
+                                    voiceStatus === "loading" ? (
                                       <Loader2 className="w-4 h-4 animate-spin" />
                                     ) : (
                                       <span className="flex items-end gap-[2px] h-3.5" aria-hidden>
                                         {[0, 1, 2, 3].map((b) => (
-                                          <span key={b} className={`w-[3px] h-full rounded-full bg-emerald-400 ${voice.status === "playing" ? "voice-bar" : ""}`} style={{ animationDelay: `${b * 0.12}s` }} />
+                                          <span key={b} className={`w-[3px] h-full rounded-full bg-emerald-400 ${voiceStatus === "playing" ? "voice-bar" : ""}`} style={{ animationDelay: `${b * 0.12}s` }} />
                                         ))}
                                       </span>
                                     )
                                   ) : (
                                     <Volume2 className="w-4 h-4" />
                                   ),
-                                onClick: () => void voice.speak(msg.id, msg.content),
+                                onClick: () => void H.current.voice.speak(msg.id, msg.content),
                               },
-                              ...(voice.speakingId === msg.id && voice.status !== "loading"
-                                ? [{ key: "pause", label: voice.status === "paused" ? "Resume" : "Pause", icon: voice.status === "paused" ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />, onClick: voice.togglePause }]
+                              ...(voiceSpeakingId === msg.id && voiceStatus !== "loading"
+                                ? [{ key: "pause", label: voiceStatus === "paused" ? "Resume" : "Pause", icon: voiceStatus === "paused" ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />, onClick: () => H.current.voice.togglePause() }]
                                 : []),
                               {
                                 key: "parents",
                                 label: "Explain for my parents",
                                 icon: <Users className="w-4 h-4" />,
                                 onClick: () =>
-                                  void sendMessage(
+                                  void H.current.sendMessage(
                                     `Explain your previous answer for my parents in simple English: what it means for our family, the costs, the risks and what we should do next.`
                                   ),
                               },
@@ -1944,7 +1819,7 @@ export default function CareerCounsellorPage() {
                                 key: "simple",
                                 label: "Explain more simply",
                                 icon: <Sparkles className="w-4 h-4" />,
-                                onClick: () => void sendMessage("Explain your previous response in very simple, everyday words with a short example."),
+                                onClick: () => void H.current.sendMessage("Explain your previous response in very simple, everyday words with a short example."),
                               },
                             ].map((a) => (
                               <button
@@ -1968,7 +1843,182 @@ export default function CareerCounsellorPage() {
                       )}
                     </div>
                   </div>
-                ))}
+                )),
+    [messages, copiedId, isLoading, latestPlanMessageId, sessionState, activeSessionId, voiceSpeakingId, voiceStatus]
+  );
+
+  return (
+    <div className="app-shell flex w-full overflow-hidden text-zinc-100">
+      {/* Sidebar */}
+      <Sidebar
+        desktopOpen={desktopSidebarOpen}
+        mobileOpen={mobileSidebarOpen}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
+        onToggleDesktop={() => setDesktopSidebarOpen((prev) => !prev)}
+        sessions={sessions}
+        activeSessionId={activeSessionId}
+        onSelectSession={handleSelectSession}
+        onPinSession={handlePinSession}
+        onRenameSession={handleRenameSession}
+        onDeleteSession={handleDeleteSession}
+        onNewChat={handleNewChat}
+        onQuickPrompt={(prompt) => sendMessage(prompt)}
+        onOpenProfile={() => {
+          setSettingsTab("personalization");
+          setActiveModal("settings");
+        }}
+        onOpenLab={() => setActiveModal("lab")}
+        onOpenPlugins={() => {
+          setSettingsTab("connectors");
+          setActiveModal("settings");
+        }}
+        onOpenProgress={() => setActiveModal("progress")}
+        onOpenFollowUps={() => setActiveModal("followups")}
+        followUpCount={automations.filter((x) => x.enabled).length}
+        onOpenHumanSupport={() => setActiveModal("humanSupport")}
+      />
+
+      {/* Main Chat Area */}
+      <div className="flex-1 flex flex-col min-w-0 h-full">
+        {/* Top bar */}
+        <header className="shrink-0 h-14 px-3 sm:px-4 flex items-center justify-between z-10">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(true)}
+              className="md:hidden p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 transition cursor-pointer"
+              aria-label="Open menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            {!desktopSidebarOpen && (
+              <div className="hidden md:flex items-center gap-0.5">
+                <button type="button" onClick={() => setDesktopSidebarOpen(true)} className="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 transition cursor-pointer" aria-label="Open sidebar" title="Open sidebar">
+                  <PanelLeftOpen className="w-4 h-4" />
+                </button>
+                <button type="button" onClick={handleNewChat} className="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 transition cursor-pointer" aria-label="New chat" title="New chat">
+                  <SquarePen className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+            <div className="flex items-center gap-2 min-w-0 pl-1">
+              <span className="text-[16px] sm:text-[17px] font-semibold text-zinc-100 whitespace-nowrap truncate">Career Counsellor</span>
+              {messages.length > 0 && currentStage && (
+                <span className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-zinc-800 text-xs text-zinc-300 whitespace-nowrap">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  Stage {currentStage.index + 1} of 6 · {currentStage.label}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveModal("progress")}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-zinc-700 text-sm text-zinc-200 hover:bg-zinc-800 transition cursor-pointer"
+            >
+              <BarChart3 className="w-4 h-4" /> Journey
+            </button>
+            <button
+              type="button"
+              onClick={() => theme.setTheme(theme.resolved === "dark" ? "light" : "dark")}
+              aria-label={theme.resolved === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              title={theme.resolved === "dark" ? "Light mode" : "Dark mode"}
+              className="w-9 h-9 inline-flex items-center justify-center rounded-full text-zinc-300 hover:bg-zinc-800 transition cursor-pointer"
+            >
+              {theme.resolved === "dark" ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
+            </button>
+            <NotificationCenter
+              notices={notices}
+              storageKey={`cc_notices_${authUser?.id || "guest"}`}
+              onAction={handleNoticeAction}
+              onOpen={handleNoticeOpen}
+            />
+            {authUser ? (
+              <div ref={userMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setUserMenuOpen((prev) => !prev)}
+                  className="w-8 h-8 rounded-full bg-zinc-800 text-zinc-100 text-sm font-medium flex items-center justify-center hover:bg-zinc-700 transition cursor-pointer"
+                  aria-label="Account menu"
+                >
+                  {authUser.name.charAt(0).toUpperCase()}
+                </button>
+                {userMenuOpen && (
+                  <div className="absolute right-0 mt-2 w-60 rounded-xl border border-zinc-800 bg-zinc-900 shadow-2xl p-1.5 z-30">
+                    <div className="px-3 py-2 border-b border-zinc-800 mb-1">
+                      <div className="text-sm text-zinc-100 truncate">{authUser.name}</div>
+                      <div className="text-xs text-zinc-500 truncate">{authUser.email || authUser.provider}</div>
+                    </div>
+                    <button type="button" onClick={() => { setUserMenuOpen(false); setSettingsTab("general"); setActiveModal("settings"); }} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800 transition cursor-pointer">
+                      <Settings className="w-4 h-4" /> Settings
+                    </button>
+                    <button type="button" onClick={() => void handleLogout()} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800 transition cursor-pointer">
+                      <LogOut className="w-4 h-4" /> Sign out
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthError(null);
+                  setActiveModal("login");
+                }}
+                className="shrink-0 whitespace-nowrap px-3 sm:px-4 py-1.5 rounded-full bg-white text-black hover:bg-zinc-200 text-sm font-medium transition cursor-pointer"
+              >
+                Log in
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Scrollable Chat Stream */}
+        <main data-chat-scroll ref={chatScrollRef} onScroll={onChatScroll} className="chat-scroll flex-1 overflow-y-auto px-4 sm:px-8">
+          <div className="max-w-3xl mx-auto py-8">
+            {messages.length === 0 ? (
+              <div className="flex flex-col items-center justify-center min-h-[62vh] text-center px-2">
+                <h1 className="font-display text-[32px] sm:text-[38px] font-normal tracking-tight text-zinc-100 animate-fade-up">
+                  {greeting}
+                </h1>
+                <p className="mt-3 text-[15px] text-zinc-400 max-w-md leading-relaxed animate-fade-up" style={{ animationDelay: "60ms" }}>
+                  Tell me where you are today. I&apos;ll help you choose the right course or career and turn it into a plan you can follow.
+                </p>
+                <div className="mt-8 flex flex-wrap justify-center gap-2 max-w-2xl">
+                  {appConfig.starters.map((item, idx) => {
+                    const Icon = STARTER_ICONS[item.icon] || Sparkles;
+                    const tint = CHIP_TINTS[idx % CHIP_TINTS.length];
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        title={item.desc}
+                        onClick={() => sendMessage(item.prompt)}
+                        style={{ animationDelay: `${100 + idx * 50}ms` }}
+                        className="animate-fade-up inline-flex items-center gap-2 px-4 py-2.5 rounded-full border border-zinc-700/80 bg-transparent hover:bg-zinc-800 text-sm text-zinc-300 hover:text-zinc-100 transition cursor-pointer"
+                      >
+                        <span className="inline-flex" style={{ color: tint }}>
+                          <Icon className="w-4 h-4" />
+                        </span>
+                        {item.title}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal("lab")}
+                    style={{ animationDelay: "320ms" }}
+                    className="animate-fade-up inline-flex items-center gap-2 px-4 py-2.5 rounded-full border border-zinc-700/80 hover:bg-zinc-800 text-sm text-zinc-300 hover:text-zinc-100 transition cursor-pointer"
+                  >
+                    <FlaskConical className="w-4 h-4" style={{ color: CHIP_TINTS[2] }} /> Scenario Lab
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-8 pb-8">
+                {messageList}
 
                 {isLoading && live && (
                   <div className="flex justify-start animate-fade-up">
@@ -2014,7 +2064,7 @@ export default function CareerCounsellorPage() {
         )}
 
         {/* Composer */}
-        <footer className="shrink-0 px-3 sm:px-4 pb-3 pt-1">
+        <footer className="safe-bottom shrink-0 px-3 sm:px-4 pt-1">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -2211,7 +2261,7 @@ export default function CareerCounsellorPage() {
       {/* Profile, How It Works, Guardrails, Privacy, Progress & Human Support Modals */}
       {activeModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md p-3 sm:p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 sm:bg-black/75 sm:backdrop-blur-md p-3 sm:p-4"
           onClick={() => setActiveModal(null)}
         >
           <div
@@ -2517,7 +2567,7 @@ export default function CareerCounsellorPage() {
 
       {/* On-demand Gemini API Key Modal (only shown if server has no GEMINI_API_KEY) */}
       {showKeyModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
           <div className="w-full max-w-md rounded-2xl bg-zinc-950 border border-zinc-800 p-5 shadow-2xl">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">

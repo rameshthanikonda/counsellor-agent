@@ -45,7 +45,7 @@ function toPublicSessionId(userId: string, dbId: string): string {
 export async function GET(req: NextRequest) {
   const rl = checkRateLimit(`sessions-get:${getClientIp(req.headers)}`, 60, 60_000);
   if (!rl.allowed) {
-    return NextResponse.json({ error: "RATE_LIMITED" }, { status: 429 });
+    return NextResponse.json({ error: "RATE_LIMITED", message: "Too many requests. Please wait a minute and try again." }, { status: 429 });
   }
 
   const supabase = getServerSupabase();
@@ -84,7 +84,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const rl = checkRateLimit(`sessions-post:${getClientIp(req.headers)}`, 60, 60_000);
   if (!rl.allowed) {
-    return NextResponse.json({ error: "RATE_LIMITED" }, { status: 429 });
+    return NextResponse.json({ error: "RATE_LIMITED", message: "Too many requests. Please wait a minute and try again." }, { status: 429 });
   }
 
   const supabase = getServerSupabase();
@@ -97,7 +97,7 @@ export async function POST(req: NextRequest) {
     const id = sanitizeText(body?.id, 80);
     const title = sanitizeText(body?.title || "Chat", 120);
     if (!id) {
-      return NextResponse.json({ error: "INVALID_SESSION_ID" }, { status: 400 });
+      return NextResponse.json({ error: "INVALID_SESSION_ID", message: "That chat couldn't be found." }, { status: 400 });
     }
 
     const token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
@@ -124,14 +124,14 @@ export async function POST(req: NextRequest) {
     await logUserActivity(authUser.id, "SESSION_SAVED", { sessionId: id, title });
     return NextResponse.json({ cloudEnabled: true, ok: true });
   } catch {
-    return NextResponse.json({ error: "INVALID_PAYLOAD" }, { status: 400 });
+    return NextResponse.json({ error: "INVALID_PAYLOAD", message: "That chat couldn't be saved. Please try again." }, { status: 400 });
   }
 }
 
 export async function DELETE(req: NextRequest) {
   const rl = checkRateLimit(`sessions-del:${getClientIp(req.headers)}`, 30, 60_000);
   if (!rl.allowed) {
-    return NextResponse.json({ error: "RATE_LIMITED" }, { status: 429 });
+    return NextResponse.json({ error: "RATE_LIMITED", message: "Too many requests. Please wait a minute and try again." }, { status: 429 });
   }
 
   const supabase = getServerSupabase();

@@ -2,6 +2,15 @@ import "server-only";
 import { promises as fs, statSync } from "fs";
 import path from "path";
 import { z } from "zod";
+import { writableDataDir } from "./paths";
+// Built-in copies of every dataset, bundled into the app: hosts that don't ship the /data folder
+// (Netlify, Vercel) still have them. When /data exists on disk it wins and hot-reloads on edits.
+import bundledApp from "../../../data/app.json";
+import bundledCatalog from "../../../data/catalog.json";
+import bundledExams from "../../../data/exams.json";
+import bundledFunding from "../../../data/funding.json";
+import bundledInstrument from "../../../data/assessment-icp-v1.items.json";
+import bundledAnswerKey from "../../../data/assessment-icp-v1.key.json";
 
 /**
  * Data repository: every piece of domain content (course catalogue, exam calendar, funding schemes,
@@ -11,7 +20,7 @@ import { z } from "zod";
  */
 
 const DATA_ROOT = () => process.env.DATA_ROOT?.trim() || path.join(/* turbopackIgnore: true */ process.cwd(), "data");
-const HISTORY_ROOT = () => path.join(process.env.DATA_DIR?.trim() || path.join(/* turbopackIgnore: true */ process.cwd(), ".data"), "history");
+const HISTORY_ROOT = () => path.join(writableDataDir(), "history");
 
 /* ----------------------------- Schemas ----------------------------- */
 
@@ -130,6 +139,14 @@ const DATASETS = {
   app: { file: "app.json", schema: AppConfigSchema },
 } as const;
 type DatasetName = keyof typeof DATASETS;
+const BUNDLED: Record<DatasetName, unknown> = {
+  catalog: bundledCatalog,
+  exams: bundledExams,
+  funding: bundledFunding,
+  instrument: bundledInstrument,
+  answerKey: bundledAnswerKey,
+  app: bundledApp,
+};
 
 const cache = new Map<DatasetName, { mtimeMs: number; value: unknown }>();
 
@@ -140,7 +157,13 @@ async function load<T>(name: DatasetName): Promise<T> {
   try {
     mtimeMs = statSync(full).mtimeMs;
   } catch {
-    throw new Error(`Dataset missing: data/${file}`);
+    // No /data folder on this host: use the copy built into the app.
+    const hit = cache.get(name);
+    if (hit && hit.mtimeMs === -1) return hit.value as T;
+    const parsed = schema.safeParse(BUNDLED[name]);
+    if (!parsed.success) throw new Error(`Built-in dataset ${file} is invalid`);
+    cache.set(name, { mtimeMs: -1, value: parsed.data });
+    return parsed.data as T;
   }
   const hit = cache.get(name);
   if (hit && hit.mtimeMs === mtimeMs) return hit.value as T;

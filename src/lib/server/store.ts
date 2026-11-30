@@ -13,6 +13,7 @@ import path from "path";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import { CounsellingReport, ReviewStatus, SessionState } from "../types";
 import type { Automation } from "../automation-schedule";
+import { writableDataDir } from "./paths";
 
 export interface ReviewRecord {
   id: string; // = reportId
@@ -132,7 +133,7 @@ export interface SecurityEvent {
   detail?: string;
 }
 
-const dataDir = () => process.env.DATA_DIR?.trim() || path.join(/* turbopackIgnore: true */ process.cwd(), ".data");
+const dataDir = () => writableDataDir();
 const dbFile = () => path.join(/* turbopackIgnore: true */ dataDir(), "store.json");
 let writeChain: Promise<unknown> = Promise.resolve();
 

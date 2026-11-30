@@ -267,6 +267,13 @@ async function runAgentTurnInner(input: TurnInput, emit: (e: AgentEvent) => void
     return finish({ reply }, "refused");
   }
 
+  // An empty message (no words, no file) needs no AI call.
+  if (!latest.content.trim() && !latest.attachments.length && !body.assessmentSubmission) {
+    const reply = "I didn't catch a question there. What would you like to ask about your studies or career?";
+    emit({ type: "delta", text: reply });
+    return finish({ reply }, "ok");
+  }
+
   // 2. Deterministic assessment scoring (never done by the language model).
   let scored = false;
   if (body.assessmentSubmission) {
@@ -311,7 +318,8 @@ async function runAgentTurnInner(input: TurnInput, emit: (e: AgentEvent) => void
   const limited = async (reason: string) => {
     console.warn("[agent] limited mode:", reason);
     // Last-resort model: Groq answers open questions in plain text when every Gemini key is exhausted.
-    if (!scored && !latest.content.trim().startsWith("/")) {
+    // (Not for files: Groq can't read attachments, so it would only guess.)
+    if (!scored && !latest.content.trim().startsWith("/") && !latest.attachments.length) {
       const system =
         buildSystemPrompt(state, { docsEnabled: false, webEnabled: false, language, catalogVersion: catalog.version, catalogReviewed: catalog.reviewedAt, voice }) +
         "\n\n# Right now\nYour tools and web search are unavailable for this answer. Answer from what you know, say that fees, cut-offs and dates must be checked on the official site, and do not output code blocks or cards.";
@@ -322,6 +330,12 @@ async function runAgentTurnInner(input: TurnInput, emit: (e: AgentEvent) => void
         emit({ type: "replace", text: v.text });
         return finish({ reply: v.text, model: g.model }, "ok", v.flags);
       }
+    }
+    if (latest.attachments.length && !scored) {
+      const reply =
+        "I couldn't read your file just now because the AI reading service is very busy. Nothing is lost: press **Retry** in a minute (or send the file again) and I'll read it and update your profile.";
+      emit({ type: "replace", text: reply });
+      return finish({ reply, offline: true }, "limited");
     }
     const r = await runOfflineTurn(latest.content, ctx, scored);
     emit({ type: "replace", text: r.reply });

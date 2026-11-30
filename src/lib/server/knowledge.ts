@@ -6,6 +6,7 @@ import { findOptions } from "../matching-engine";
 import { CourseOrCareerOption } from "../types";
 import { geminiApiKey } from "./llm";
 import { getCatalog } from "./repository";
+import { writableDataDir } from "./paths";
 
 /**
  * Hybrid retrieval over the course & career catalogue.
@@ -16,7 +17,7 @@ import { getCatalog } from "./repository";
 
 const EMBED_MODEL = () => process.env.GEMINI_EMBEDDING_MODEL?.trim() || "gemini-embedding-001";
 const DIMS = 768;
-const CACHE_DIR = () => path.join(process.env.DATA_DIR?.trim() || path.join(/* turbopackIgnore: true */ process.cwd(), ".data"), "index");
+const CACHE_DIR = () => path.join(writableDataDir(), "index");
 
 interface Index {
   hash: string;

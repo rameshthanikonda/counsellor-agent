@@ -14,7 +14,7 @@ export async function DELETE(req: NextRequest) {
   const owner = resolveOwner(req);
   if (!isSignedInOwner(owner.id)) return NextResponse.json({ ok: true });
   const id = req.nextUrl.searchParams.get("id") || undefined;
-  if (id && !/^[0-9a-f-]{36}$/.test(id)) return NextResponse.json({ error: "INVALID_ID" }, { status: 400 });
+  if (id && !/^[0-9a-f-]{36}$/.test(id)) return NextResponse.json({ error: "INVALID_ID", message: "That item couldn't be found." }, { status: 400 });
   await deleteMemories(owner.id, id);
   return NextResponse.json({ ok: true });
 }

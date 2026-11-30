@@ -242,7 +242,8 @@ function classify(err: unknown): Classified {
   if (status === 404 || low.includes("not found") || low.includes("no longer available")) {
     return { kind: "not_found", cooldownSec: 24 * 3600, summary: "model not available for this key" };
   }
-  if (status === 400) {
+  // A malformed request (e.g. nothing to send) is our problem, not the model's: never pause the model for it.
+  if (status === 400 || /contents are required|invalid[ _]argument|must not be empty/.test(low)) {
     return { kind: "bad_request", cooldownSec: 0, summary: msg.slice(0, 160) };
   }
   return { kind: "transient", cooldownSec: 45, summary: status ? `HTTP ${status}` : msg.slice(0, 120) };

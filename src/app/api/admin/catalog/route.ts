@@ -8,7 +8,7 @@ import { getClientIp } from "@/lib/server/security";
 /** Counsellors/admins maintain the catalogue without code changes. Every update is validated and versioned. */
 export async function GET(req: NextRequest) {
   const user = verifySessionToken(req.cookies.get(SESSION_COOKIE_NAME)?.value);
-  if (!isCounsellor(user)) return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 });
+  if (!isCounsellor(user)) return NextResponse.json({ error: "FORBIDDEN", message: "You don't have access to this." }, { status: 403 });
   return NextResponse.json(await getCatalog());
 }
 
@@ -23,6 +23,6 @@ export async function PUT(req: NextRequest) {
     if (err instanceof ZodError) {
       return NextResponse.json({ error: "INVALID_CATALOG", issues: err.issues.slice(0, 10).map((i) => `${i.path.join(".")}: ${i.message}`) }, { status: 400 });
     }
-    return NextResponse.json({ error: "INVALID_REQUEST" }, { status: 400 });
+    return NextResponse.json({ error: "INVALID_REQUEST", message: "That request couldn't be read. Please try again." }, { status: 400 });
   }
 }

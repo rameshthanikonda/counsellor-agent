@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { memo, useState } from "react";
 import ReactMarkdown, { Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, ExternalLink, Flag, Loader2 } from "lucide-react";
@@ -204,10 +204,11 @@ const components: Components = {
   ),
 };
 
-export default function RichAnswer({ text }: { text: string }) {
+/** Memoised: re-parsed only when its text changes (not on every keystroke or streamed word elsewhere). */
+export default memo(function RichAnswer({ text }: { text: string }) {
   return (
     <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
       {text}
     </ReactMarkdown>
   );
-}
+});

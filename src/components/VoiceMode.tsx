@@ -246,10 +246,12 @@ export default function VoiceMode({
     };
   }, []);
 
+  const lastAbortAt = useRef(0);
   const stopRecognition = () => {
     const r = recRef.current;
     recRef.current = null;
     if (!r) return;
+    lastAbortAt.current = Date.now();
     r.onresult = null;
     r.onerror = null;
     r.onend = null;
@@ -264,7 +266,7 @@ export default function VoiceMode({
   const startBargeListener = useCallback((speaking: string, onBarge: () => void) => {
     const Ctor = recognitionCtor();
     if (!Ctor) return;
-    const run = runRef.current;
+    let run = runRef.current;
     stopRecognition();
     const rec = new Ctor();
     rec.lang = langInfo(langRef.current).recognition;
@@ -287,6 +289,7 @@ export default function VoiceMode({
         barged = true;
         from = e.resultIndex;
         onBarge();
+        run = runRef.current; // onBarge may start a new turn
       }
       lastText = textFrom(e, from);
       lastSpeechAt.current = Date.now();
@@ -516,6 +519,13 @@ export default function VoiceMode({
       return go("paused");
     }
     const run = runRef.current;
+    // Browsers need a moment after stopping one recogniser before starting the next (else it silently fails).
+    const sinceAbort = Date.now() - lastAbortAt.current;
+    if (sinceAbort < 300) {
+      go("listening");
+      setTimeout(() => run === runRef.current && !closedRef.current && listenRef.current(), 300 - sinceAbort);
+      return;
+    }
     const rec = new Ctor();
     rec.lang = langInfo(langRef.current).recognition;
     rec.continuous = false;
@@ -556,15 +566,21 @@ export default function VoiceMode({
       if (said.length >= 2 || (said.length >= 1 && assess.current.active)) handleRef.current(said);
       else setTimeout(() => run === runRef.current && phaseRef.current === "listening" && listenRef.current(), 150);
     };
-    try {
-      recRef.current = rec;
-      go("listening");
-      chime("listen");
-      rec.start();
-    } catch {
-      setProblem("The microphone could not start. Press Try again.");
-      go("error");
-    }
+    recRef.current = rec;
+    go("listening");
+    chime("listen");
+    const tryStart = (attempt: number) => {
+      try {
+        rec.start();
+      } catch {
+        if (attempt < 4 && run === runRef.current && recRef.current === rec) setTimeout(() => tryStart(attempt + 1), 350);
+        else if (run === runRef.current) {
+          setProblem("The microphone could not start. Press Try again.");
+          go("error");
+        }
+      }
+    };
+    tryStart(1);
   }, [chime, go]);
 
   useEffect(() => {
@@ -773,7 +789,8 @@ export default function VoiceMode({
         setCompact(true);
       } else if (cmd && cmd.type !== "web") {
         out = onCommand(cmd, L);
-        setCompact(true);
+        // Shrink only when the command opened something to look at; otherwise stay full screen (like ChatGPT).
+        if (["open", "sidebar", "scroll", "previousChat", "roadmap", "report"].includes(cmd.type)) setCompact(true);
       } else {
         const question = cmd?.type === "web" ? webPrompt(cmd) : text;
         go("thinking");
@@ -788,6 +805,13 @@ export default function VoiceMode({
           const m = plain.match(/^(.{20,240}?[.!?।])\s+\S/);
           if (m) first = { text: m[1], done: speak(m[1]) };
         };
+        // While it's thinking you can already talk: that cancels this question and asks the new one.
+        startBargeListener("", () => {
+          runRef.current++;
+          onCancel?.();
+          chime("interrupt");
+          go("listening");
+        });
         let answer: VoiceAnswer = { text: null };
         askingRef.current = true;
         try {
@@ -810,7 +834,6 @@ export default function VoiceMode({
               ? [{ url: `https://www.google.com/search?q=${encodeURIComponent(`${cmd.query} official website`)}`, title: cmd.query, reason: "" }]
               : undefined;
           out += tryOpen(links, wantOpen);
-          setCompact(true);
         }
         const started = first as { text: string; done: Promise<"done" | "interrupted"> } | null;
         if (started) {
@@ -827,7 +850,7 @@ export default function VoiceMode({
       addTurn("ai", out);
       await say(out);
     },
-    [go, handleAssessmentReply, onAsk, onClose, onCommand, say, speak, startAssessment, tryOpen]
+    [chime, go, handleAssessmentReply, onAsk, onCancel, onClose, onCommand, say, speak, startAssessment, startBargeListener, tryOpen]
   );
 
   useEffect(() => {
@@ -913,7 +936,8 @@ export default function VoiceMode({
   };
 
   const toggleMute = () => {
-    if (phaseRef.current === "paused" || phaseRef.current === "error") return interrupt();
+    // While it talks or thinks, the mic button means "let me speak" (never a silent pause).
+    if (["paused", "error", "speaking", "thinking"].includes(phaseRef.current)) return interrupt();
     runRef.current++;
     hush();
     go("paused");
@@ -965,7 +989,7 @@ export default function VoiceMode({
       : phase === "speaking"
         ? "Just start talking to interrupt, or tap the orb"
         : phase === "thinking"
-          ? "Tap the orb to stop waiting. The answer will still appear in the chat."
+          ? "Thinking… you can talk to ask something else, or tap the orb"
           : phase === "paused"
             ? "Tap the orb or the mic to continue"
             : "";
@@ -1034,8 +1058,8 @@ export default function VoiceMode({
             <button
               type="button"
               onClick={toggleMute}
-              aria-label={phase === "paused" ? "Unmute microphone" : "Mute microphone"}
-              title={phase === "paused" ? "Unmute" : "Mute"}
+              aria-label={phase === "paused" ? "Unmute microphone" : phase === "speaking" || phase === "thinking" ? "Interrupt and listen" : "Mute microphone"}
+              title={phase === "paused" ? "Unmute" : phase === "speaking" || phase === "thinking" ? "Interrupt" : "Mute"}
               className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition ${phase === "paused" ? "bg-zinc-100 text-zinc-950" : "bg-zinc-800 hover:bg-zinc-700"}`}
             >
               {phase === "paused" ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
@@ -1188,8 +1212,8 @@ export default function VoiceMode({
           <button
             type="button"
             onClick={toggleMute}
-            aria-label={phase === "paused" ? "Unmute microphone" : "Mute microphone"}
-            title={phase === "paused" ? "Unmute" : "Mute"}
+            aria-label={phase === "paused" ? "Unmute microphone" : phase === "speaking" || phase === "thinking" ? "Interrupt and listen" : "Mute microphone"}
+            title={phase === "paused" ? "Unmute" : phase === "speaking" || phase === "thinking" ? "Interrupt" : "Mute"}
             className={`w-14 h-14 rounded-full flex items-center justify-center transition cursor-pointer ${
               phase === "paused" ? "bg-zinc-100 text-zinc-950" : "bg-zinc-800 text-zinc-100 hover:bg-zinc-700"
             }`}

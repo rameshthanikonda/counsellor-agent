@@ -226,6 +226,9 @@ body {
     color-mix(in srgb, var(--color-zinc-950) 96%, transparent);
   backdrop-filter: blur(24px);
 }
+@media (max-width: 640px) {
+  .vm-backdrop { backdrop-filter: none; background: var(--color-zinc-950); }
+}
 .vm-orb { --vm-level: 0; }
 .vm-core,
 .vm-sheen,
@@ -339,3 +342,20 @@ body {
 .nf-wobble { animation: nfWobble 3.2s ease-in-out infinite; }
 @keyframes nfWobble { 0%, 100% { rotate: -14deg; } 50% { rotate: 18deg; } }
 @media (prefers-reduced-motion: reduce) { .nf-spin, .nf-wobble { animation: none; } }
+
+/* ---------- Mobile & performance ---------- */
+/* The app fills the *visible* screen: 100dvh excludes the phone browser's address bar (100vh does not). */
+.app-shell { height: 100vh; height: 100dvh; }
+@supports (-webkit-touch-callout: none) { .app-shell { height: -webkit-fill-available; height: 100dvh; } }
+/* Chat scrolling: native momentum, no scroll chaining to the page, no forced smooth scrolling. */
+.chat-scroll { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scroll-behavior: auto; }
+/* Long messages render lazily off-screen so long chats stay fast. */
+.chat-scroll .msg-row { content-visibility: auto; contain-intrinsic-size: auto 240px; }
+/* iPhone: inputs under 16px make Safari zoom in on tap, which breaks the layout. */
+@media (max-width: 640px) {
+  input, textarea, select { font-size: 16px !important; }
+}
+/* Respect the iPhone home indicator / notch. */
+.safe-bottom { padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); }
+/* Tap feedback without the grey flash on iOS/Android. */
+button, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }

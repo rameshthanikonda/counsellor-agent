@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
   try {
     body = await req.json();
   } catch {
-    return NextResponse.json({ error: "INVALID_REQUEST" }, { status: 400 });
+    return NextResponse.json({ error: "INVALID_REQUEST", message: "That request couldn't be read. Please try again." }, { status: 400 });
   }
   const report = body.report as CounsellingReport | undefined;
   const snapshot = (body.sessionState || {}) as SessionState;
@@ -109,7 +109,7 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  if (!id) return NextResponse.json({ error: "INVALID_REQUEST" }, { status: 400 });
+  if (!id) return NextResponse.json({ error: "INVALID_REQUEST", message: "Say which report to open (add ?id=…), or sign in as a counsellor to see the queue." }, { status: 400 });
   const r = (await getReview(id)) as StoredReview | null;
   if (!r) return NextResponse.json({ error: "NOT_FOUND", message: "No review found for this report." }, { status: 404 });
 
@@ -119,7 +119,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ review: rest });
   }
   if (!token || !r.tokenHash || tokenHash(token) !== r.tokenHash) {
-    return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 });
+    return NextResponse.json({ error: "FORBIDDEN", message: "You don't have access to this." }, { status: 403 });
   }
   return NextResponse.json({ review: publicView(r) });
 }
@@ -131,7 +131,7 @@ export async function PATCH(req: NextRequest) {
   try {
     body = await req.json();
   } catch {
-    return NextResponse.json({ error: "INVALID_REQUEST" }, { status: 400 });
+    return NextResponse.json({ error: "INVALID_REQUEST", message: "That request couldn't be read. Please try again." }, { status: 400 });
   }
   const id = sanitizeText(body.id, 60);
   const status = body.status === "APPROVED" || body.status === "CHANGES_REQUESTED" ? body.status : null;
@@ -141,7 +141,7 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "NOTES_REQUIRED", message: "Add notes explaining the changes needed." }, { status: 400 });
   }
   const r = (await getReview(id)) as StoredReview | null;
-  if (!r) return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
+  if (!r) return NextResponse.json({ error: "NOT_FOUND", message: "That report couldn't be found." }, { status: 404 });
 
   const now = new Date().toISOString();
   const summary = sanitizeText(body.counsellorSummary, 3000).trim();

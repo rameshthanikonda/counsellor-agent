@@ -7,12 +7,12 @@ import { addFeedback, feedbackSummary } from "@/lib/server/store";
 /** Learner satisfaction score (KPI). One score per session; later ratings replace earlier ones. */
 export async function POST(req: NextRequest) {
   const rl = checkRateLimit(`feedback:${getClientIp(req.headers)}`, 20, 60_000);
-  if (!rl.allowed) return NextResponse.json({ error: "RATE_LIMITED" }, { status: 429 });
+  if (!rl.allowed) return NextResponse.json({ error: "RATE_LIMITED", message: "Too many requests. Please wait a minute and try again." }, { status: 429 });
   let body: Record<string, unknown>;
   try {
     body = await req.json();
   } catch {
-    return NextResponse.json({ error: "INVALID_REQUEST" }, { status: 400 });
+    return NextResponse.json({ error: "INVALID_REQUEST", message: "That request couldn't be read. Please try again." }, { status: 400 });
   }
   const score = Number(body.score);
   const sessionId = sanitizeText(body.sessionId, 80);
@@ -35,6 +35,6 @@ export async function POST(req: NextRequest) {
 
 export async function GET(req: NextRequest) {
   const user = verifySessionToken(req.cookies.get(SESSION_COOKIE_NAME)?.value);
-  if (!isCounsellor(user)) return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 });
+  if (!isCounsellor(user)) return NextResponse.json({ error: "FORBIDDEN", message: "You don't have access to this." }, { status: 403 });
   return NextResponse.json(await feedbackSummary());
 }

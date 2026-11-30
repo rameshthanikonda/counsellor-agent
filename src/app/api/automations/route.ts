@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
   try {
     raw = await req.json();
   } catch {
-    return NextResponse.json({ error: "INVALID_REQUEST" }, { status: 400 });
+    return NextResponse.json({ error: "INVALID_REQUEST", message: "That request couldn't be read. Please try again." }, { status: 400 });
   }
   const parsed = Body.safeParse(raw);
   if (!parsed.success) return NextResponse.json({ error: "INVALID_REQUEST", message: "The request is malformed." }, { status: 400 });
