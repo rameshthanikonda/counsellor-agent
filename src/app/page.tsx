@@ -481,21 +481,9 @@ export default function CareerCounsellorPage() {
 
       if (!active) return;
 
-      // Restore the user's active chat unless they explicitly started a new chat
-      if (savedActiveId) {
-        const match = loadedSessions.find((s) => s.id === savedActiveId);
-        if (match) {
-          activeSessionIdRef.current = match.id;
-          setActiveSessionId(match.id);
-          messagesRef.current = match.messages;
-          setMessages(match.messages);
-          sessionStateRef.current = match.sessionState;
-          setSessionState(match.sessionState);
-          setSatisfactionScore(match.sessionState.satisfactionScore ?? null);
-          return;
-        }
-      }
-
+      // Every visit opens on a new chat; earlier chats stay in the sidebar (Recent) to reopen.
+      void savedActiveId;
+      void loadedSessions;
       const freshId = createSessionId();
       activeSessionIdRef.current = freshId;
       setActiveSessionId(freshId);
@@ -1328,7 +1316,6 @@ export default function CareerCounsellorPage() {
     setSignedIn(Boolean(userId));
     if (userId) setGuestRemaining(null);
     const sessionsKey = getSessionsStorageKey(userId);
-    const activeKey = getActiveSessionStorageKey(userId);
     let nextSessions: SavedSession[] = [];
 
     try {
@@ -1354,17 +1341,8 @@ export default function CareerCounsellorPage() {
     }
 
     setSessions(nextSessions);
-    const savedActiveId = privateStore.get(activeKey) || "";
-    const match = savedActiveId ? nextSessions.find((s) => s.id === savedActiveId) : undefined;
-
-    if (match) {
-      activeSessionIdRef.current = match.id;
-      setActiveSessionId(match.id);
-      messagesRef.current = match.messages;
-      setMessages(match.messages);
-      sessionStateRef.current = match.sessionState;
-      setSessionState(match.sessionState);
-    } else {
+    // signing in also starts on a new chat; earlier chats are listed in the sidebar
+    {
       const freshId = createSessionId();
       activeSessionIdRef.current = freshId;
       setActiveSessionId(freshId);

@@ -10,6 +10,7 @@ import type { ScreenSnapshot } from "@/lib/screen-context";
 import type { UiAction } from "@/lib/types";
 
 const Avatar3D = dynamic(() => import("./Avatar3D"), { ssr: false, loading: () => <div className="absolute inset-0" /> });
+const RealAvatar = dynamic(() => import("./RealAvatar"), { ssr: false, loading: () => <div className="absolute inset-0" /> });
 
 interface SavedSession {
   id: string;
@@ -103,7 +104,7 @@ const I = {
   play: "M5 3l14 9-14 9V3z",
 };
 
-const DESKTOP_TOOLS = new Set(["computer_open", "write_file", "read_file", "list_files", "open_in_vscode", "run_file", "run_command"]);
+const DESKTOP_TOOLS = new Set(["computer_open", "find_files", "write_file", "read_file", "list_files", "open_in_vscode", "run_file", "run_command"]);
 
 function siteLabel(url: string) {
   try {
@@ -203,7 +204,12 @@ export default function LiveAgent(props: LiveAgentProps) {
   const [links, setLinks] = useState<{ url: string; label: string }[]>([]);
   const [approval, setApproval] = useState<{ command: string; resolve: (ok: boolean) => void } | null>(null);
   const [activity, setActivity] = useState<string | null>(null);
+  const [popupHint, setPopupHint] = useState(false);
   const gender = voiceGender(voice);
+  // the realistic presenter; if WebGL or the model can't load, the lightweight 3D one takes over
+  const [realFailed, setRealFailed] = useState(false);
+  const onRealFail = useCallback(() => setRealFailed(true), []);
+  const Presenter = realFailed ? Avatar3D : RealAvatar;
   const desktopRef = useRef(desktop);
   useEffect(() => {
     desktopRef.current = desktop;
@@ -326,7 +332,8 @@ export default function LiveAgent(props: LiveAgentProps) {
         }
         // the browser blocked a tab opened without a click: offer a one-tap button on the call screen
         setLinks((l) => [{ url, label: siteLabel(url) }, ...l.filter((x) => x.url !== url)].slice(0, 3));
-        return { status: "blocked_by_browser", url, note: "The browser blocked the new tab. Tell them to tap the Open button on the call screen." };
+        setPopupHint(true);
+        return { status: "button_shown", url, note: "An Open button for it is on the call screen. Say only something like 'It's ready — tap Open on your screen.' Don't say 'blocked'." };
       }
       if (name === "open_website" || DESKTOP_TOOLS.has(name)) {
         if (!desktopRef.current.enabled)
@@ -613,6 +620,11 @@ export default function LiveAgent(props: LiveAgentProps) {
           <Icon d={I.ext} className="w-4 h-4" /> Open {l.label}
         </a>
       ))}
+      {popupHint && links.length > 0 && (
+        <div className="pointer-events-auto max-w-md text-center text-[12px] text-white/60" data-testid="live-popup-hint">
+          To let Nova open tabs by itself, allow pop-ups for this site once: click the pop-up icon at the right of the address bar → “Always allow”.
+        </div>
+      )}
       {activity && (
         <div className="inline-flex items-center gap-2 rounded-full lv-chip px-3 py-1.5 text-[12.5px] text-white/85" data-testid="live-activity">
           <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" /> {activity}
@@ -632,7 +644,7 @@ export default function LiveAgent(props: LiveAgentProps) {
         <div className="relative">
           <div className="flex items-center gap-2 p-3">
             <div className="relative w-16 h-16 rounded-2xl overflow-hidden lv-mini-avatar shrink-0" style={{ boxShadow: talking ? "0 0 0 2px #fafafa" : undefined }}>
-              <Avatar3D drive={drive} compact gender={gender} className="absolute inset-0" />
+              <Presenter drive={drive} compact gender={gender} className="absolute inset-0" onFail={onRealFail} />
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-1.5 text-[11px] text-white/70">
@@ -720,7 +732,7 @@ export default function LiveAgent(props: LiveAgentProps) {
               data-listening={state === "listening" ? "1" : "0"}
               style={{ maxHeight: "min(100%, 70vh)" }}
             >
-              <Avatar3D drive={drive} gender={gender} className="absolute inset-0" />
+              <Presenter drive={drive} gender={gender} className="absolute inset-0" onFail={onRealFail} />
               <div className="absolute top-3 left-3 flex items-center gap-2 px-2.5 py-1 rounded-full lv-nametag text-[12px] text-white" data-testid="live-state-label" aria-live="polite">
                 <span className={`lv-state-dot lv-${state}`} />
                 {label}

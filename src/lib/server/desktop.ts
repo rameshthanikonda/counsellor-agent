@@ -129,6 +129,65 @@ export function resolveUrl(target: string, query?: string): string | null {
   return null;
 }
 
+const HOME = os.homedir();
+/** "downloads", "my documents folder", "desktop"… → the real folder (XDG names, English and common variants). */
+function knownFolder(name: string): string | null {
+  const n = name.toLowerCase().replace(/\b(my|the|folder|directory|dir)\b/g, "").trim();
+  const map: Record<string, string> = {
+    home: HOME, "home folder": HOME, downloads: "Downloads", download: "Downloads", documents: "Documents", docs: "Documents", document: "Documents",
+    desktop: "Desktop", pictures: "Pictures", photos: "Pictures", images: "Pictures", music: "Music", songs: "Music", videos: "Videos", movies: "Videos",
+    templates: "Templates", public: "Public", workspace: WORKSPACE, "nova workspace": WORKSPACE, screenshots: "Pictures/Screenshots",
+  };
+  const v = map[n];
+  if (!v) return null;
+  const full = path.isAbsolute(v) ? v : path.join(/* turbopackIgnore: true */ HOME, v);
+  return existsSync(full) ? full : null;
+}
+
+const SKIP_DIRS = new Set(["node_modules", ".git", ".cache", "snap", ".local", ".npm", ".cargo", ".rustup", ".venv", "venv", "__pycache__", ".next", "dist", "build", ".mozilla", ".config", "proc"]);
+
+/** Find files or folders under the home folder whose name contains all the words (newest first). */
+export async function findFiles(query: string, limit = 20): Promise<{ path: string; dir: boolean; modified: number }[]> {
+  const words = query
+    .toLowerCase()
+    .replace(/\b(file|folder|my|the|called|named|document)\b/g, " ")
+    .split(/[\s_-]+/)
+    .filter(Boolean);
+  if (!words.length) return [];
+  const out: { path: string; dir: boolean; modified: number }[] = [];
+  const deadline = Date.now() + 4000;
+  const queue: { dir: string; depth: number }[] = [{ dir: HOME, depth: 0 }];
+  let seen = 0;
+  while (queue.length && Date.now() < deadline && seen < 60_000) {
+    const { dir, depth } = queue.shift()!;
+    let items: import("node:fs").Dirent[] = [];
+    try {
+      items = await fs.readdir(/* turbopackIgnore: true */ dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const it of items) {
+      seen++;
+      if (it.name.startsWith(".")) continue;
+      const full = path.join(/* turbopackIgnore: true */ dir, it.name);
+      const nm = it.name.toLowerCase().replace(/[_-]+/g, " ");
+      if (words.every((w) => nm.includes(w))) {
+        let modified = 0;
+        try {
+          modified = (await fs.stat(/* turbopackIgnore: true */ full)).mtimeMs;
+        } catch {
+          // ignore
+        }
+        out.push({ path: full, dir: it.isDirectory(), modified });
+      }
+      if (it.isDirectory() && depth < 7 && !SKIP_DIRS.has(it.name)) queue.push({ dir: full, depth: depth + 1 });
+    }
+  }
+  // exact-name matches first, then newest
+  const exact = (p: string) => (path.basename(p).toLowerCase().replace(/\.[^.]+$/, "") === words.join(" ") ? 1 : 0);
+  return out.sort((a, b) => exact(b.path) - exact(a.path) || b.modified - a.modified).slice(0, limit);
+}
+
 /** Find an installed desktop app by its menu name (Linux .desktop files). */
 function findDesktopEntry(name: string): string | null {
   const dirs = ["/usr/share/applications", "/var/lib/snapd/desktop/applications", path.join(os.homedir(), ".local/share/applications"), "/var/lib/flatpak/exports/share/applications"];
@@ -158,9 +217,40 @@ function findDesktopEntry(name: string): string | null {
   return best?.id || null;
 }
 
-export async function openTarget(target: string, query?: string): Promise<Record<string, unknown>> {
-  const raw = target.trim();
+const BROWSERS: Record<string, string[]> = {
+  chrome: ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"],
+  firefox: ["firefox"],
+  edge: ["microsoft-edge", "microsoft-edge-stable"],
+  brave: ["brave-browser", "brave"],
+};
+
+async function inBrowser(name: string, url: string): Promise<Record<string, unknown> | null> {
+  for (const bin of BROWSERS[name] || []) {
+    if (await which(bin)) {
+      const r = await launch(bin, name === "firefox" ? ["--new-tab", url] : [url]);
+      if (r.ok) return { status: "opened", url, browser: name };
+    }
+  }
+  return null;
+}
+
+export async function openTarget(target: string, query?: string, browser?: string): Promise<Record<string, unknown>> {
+  let raw = target.trim();
   if (!raw) return { status: "invalid_arguments", note: "Say what to open." };
+  // "youtube in chrome", "a new tab in firefox", "chrome new tab"
+  const inB = /\b(?:in|on|with|using)\s+(google chrome|chrome|chromium|firefox|edge|brave)\b/i.exec(raw);
+  let want = (browser || inB?.[1] || "").toLowerCase().replace("google ", "").replace("chromium", "chrome");
+  if (inB) raw = raw.replace(inB[0], "").trim();
+  if (/\bnew (tab|window)\b/i.test(raw)) {
+    const b = /firefox/i.test(raw) ? "firefox" : /edge/i.test(raw) ? "edge" : /brave/i.test(raw) ? "brave" : "chrome";
+    want ||= b;
+    raw = raw.replace(/\b(google chrome|chrome|firefox|edge|brave)?\s*new (tab|window)\b/i, "").trim() || "google";
+  }
+  if (want) {
+    const url = resolveUrl(raw, query) || `https://www.google.com/search?q=${encodeURIComponent(raw)}`;
+    const r = await inBrowser(want, url);
+    if (r) return r;
+  }
   const key = ALIAS[raw.toLowerCase()] || raw.toLowerCase();
   // installed apps first ("open spotify" → the app if installed, else the website)
   if (!query && APPS[key]) {
@@ -176,11 +266,23 @@ export async function openTarget(target: string, query?: string): Promise<Record
     const r = await launch(process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open", [url]);
     return r.ok ? { status: "opened", url } : { status: "failed", note: r.error };
   }
-  // a path on disk
-  const p = raw.startsWith("~") ? path.join(os.homedir(), raw.slice(1)) : path.isAbsolute(raw) ? raw : path.join(WORKSPACE, raw);
+  // a folder people name ("downloads", "my documents") or a path on disk
+  const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
+  const folder = knownFolder(raw);
+  const p = folder || (raw.startsWith("~") ? path.join(/* turbopackIgnore: true */ HOME, raw.slice(1)) : path.isAbsolute(raw) ? raw : path.join(/* turbopackIgnore: true */ WORKSPACE, raw));
   if (existsSync(p)) {
-    const r = await launch(process.platform === "darwin" ? "open" : "xdg-open", [p]);
+    const r = await launch(opener, [p]);
     return r.ok ? { status: "opened", path: p } : { status: "failed", note: r.error };
+  }
+  // a file or folder somewhere in their home folder, by name ("open my resume", "open budget.xlsx")
+  if (!APPS[key] && raw.length > 2) {
+    const hits = await findFiles(raw, 5);
+    if (hits.length === 1 || (hits.length && path.basename(hits[0].path).toLowerCase().startsWith(raw.toLowerCase()))) {
+      const r = await launch(opener, [hits[0].path]);
+      if (r.ok) return { status: "opened", path: hits[0].path, otherMatches: hits.slice(1).map((h) => h.path) };
+    } else if (hits.length > 1) {
+      return { status: "several_matches", matches: hits.map((h) => h.path), note: "Ask which one to open (say the folder or name), then call computer_open with the full path." };
+    }
   }
   // any other installed app by its menu name
   if (process.platform === "linux") {
@@ -219,7 +321,8 @@ export async function writeFile(rel: string, content: string, openInEditor: bool
 }
 
 export async function readFile(rel: string): Promise<Record<string, unknown>> {
-  const full = inWorkspace(rel);
+  const abs = rel.startsWith("~") ? path.join(HOME, rel.slice(1)) : rel;
+  const full = path.isAbsolute(abs) && path.resolve(abs).startsWith(HOME + path.sep) ? path.resolve(abs) : inWorkspace(rel);
   if (!full) return { status: "invalid_arguments", note: "That path is outside the workspace." };
   try {
     const st = await fs.stat(full);
@@ -232,7 +335,8 @@ export async function readFile(rel: string): Promise<Record<string, unknown>> {
 }
 
 export async function listDir(rel = "."): Promise<Record<string, unknown>> {
-  const full = inWorkspace(rel);
+  const abs = rel.startsWith("~") ? path.join(HOME, rel.slice(1)) : rel;
+  const full = knownFolder(rel) || (path.isAbsolute(abs) && (path.resolve(abs) + path.sep).startsWith(HOME + path.sep) ? path.resolve(abs) : inWorkspace(rel));
   if (!full) return { status: "invalid_arguments", note: "That path is outside the workspace." };
   await fs.mkdir(WORKSPACE, { recursive: true });
   try {

@@ -1,0 +1,4 @@
+Avatars: Microsoft Rocketbox Avatar Library (Business_Female_04, Business_Male_02)
+https://github.com/microsoft/Microsoft-Rocketbox
+MIT License — Copyright (c) Microsoft Corporation.
+Textures converted from TGA to JPG/PNG and resized for the web.

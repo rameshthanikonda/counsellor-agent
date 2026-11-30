@@ -169,6 +169,7 @@ export default function Avatar3D({
   compact?: boolean;
   gender?: AvatarGender;
   className?: string;
+  onFail?: () => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const compactRef = useRef(compact);

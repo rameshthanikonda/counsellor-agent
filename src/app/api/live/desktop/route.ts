@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { resolveOwner } from "@/lib/server/auth";
 import { checkRateLimit } from "@/lib/server/security";
-import { desktopEnabled, listDir, openInVsCode, openTarget, readFile, runCommand, runFile, writeFile, WORKSPACE } from "@/lib/server/desktop";
+import { desktopEnabled, findFiles, listDir, openInVsCode, openTarget, readFile, runCommand, runFile, writeFile, WORKSPACE } from "@/lib/server/desktop";
 
 export const maxDuration = 150;
 
@@ -44,8 +44,13 @@ export async function POST(req: NextRequest) {
   try {
     switch (name) {
       case "computer_open":
-        result = await openTarget(str(args.target || args.app || args.url || args.name), str(args.search || args.query) || undefined);
+        result = await openTarget(str(args.target || args.app || args.url || args.name), str(args.search || args.query) || undefined, str(args.browser) || undefined);
         break;
+      case "find_files": {
+        const hits = await findFiles(str(args.query || args.name || args.target, 200), 15);
+        result = hits.length ? { status: "ok", matches: hits.map((h) => ({ path: h.path, folder: h.dir, modified: new Date(h.modified).toISOString().slice(0, 16) })) } : { status: "none_found" };
+        break;
+      }
       case "write_file":
         result = await writeFile(str(args.path || args.file || args.filename, 300), str(args.content ?? args.code, 200_000), args.open_in_editor !== false);
         break;

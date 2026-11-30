@@ -2,7 +2,7 @@
 
 import type { LiveServerMessage, Session } from "@google/genai";
 import { MicCapture, MicPermissionError, Player } from "./audio";
-import { LiveLang, LiveTurn, LiveVoiceId } from "../live-voices";
+import { LiveLang, LiveTurn, LiveVoiceId, foreignShare } from "../live-voices";
 
 /**
  * One continuous live voice conversation.
@@ -102,8 +102,11 @@ export class LiveConversation {
   }
 
   private emitTurns() {
-    this.cb.onTurns([...this.turns]);
+    this.cb.onTurns(this.turns.filter((t) => !t.ignored));
   }
+
+  /** the current input is in another language than the call's: its reply is not played or shown */
+  private suppress = false;
 
   /** Start: microphone permission, audio graph, then the live connection. Must be called from a user gesture. */
   async start() {
@@ -396,16 +399,34 @@ export class LiveConversation {
         this.aiTurn = null;
       }
       this.userTurn.text = (this.userTurn.text + heard).replace(/\s+/g, " ");
+      // Telugu speech is sometimes written in the parallel Kannada block: shift it back to Telugu letters
+      if (this.lang === "te") this.userTurn.text = this.userTurn.text.replace(/[\u0C80-\u0CFF]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x80));
+      // strict language mode: speech that isn't in the call's language (or English) is not for Nova
+      const letters = this.userTurn.text.replace(/[^\p{L}]/gu, "").length;
+      if (letters >= 3 && foreignShare(this.userTurn.text, this.lang) >= 0.8) {
+        if (!this.userTurn.ignored) {
+          this.userTurn.ignored = true;
+          this.suppress = true;
+          this.player?.flush();
+          if (this.aiTurn) {
+            this.aiTurn.ignored = true;
+            this.aiTurn = null;
+          }
+        }
+      } else if (this.userTurn.ignored && foreignShare(this.userTurn.text, this.lang) < 0.5) {
+        this.userTurn.ignored = false;
+        this.suppress = false;
+      }
       this.emitTurns();
     }
     for (const p of sc.modelTurn?.parts || []) {
-      if (p.inlineData?.data && p.inlineData.mimeType?.startsWith("audio")) {
+      if (p.inlineData?.data && p.inlineData.mimeType?.startsWith("audio") && !this.suppress) {
         const rate = Number(/rate=(\d+)/.exec(p.inlineData.mimeType)?.[1]) || 24000;
         this.player?.enqueue(p.inlineData.data, rate);
         this.userTurn = null;
       }
     }
-    const said = sc.outputTranscription?.text;
+    const said = this.suppress ? "" : sc.outputTranscription?.text;
     if (said) {
       this.userTurn = null;
       if (!this.aiTurn) {
@@ -414,6 +435,13 @@ export class LiveConversation {
       }
       this.aiTurn.text = (this.aiTurn.text + said).replace(/\*\*|__|`|#+ /g, "").replace(/\s+/g, " ");
       this.emitTurns();
+    }
+    if (sc.turnComplete && this.suppress) {
+      this.suppress = false;
+      this.aiTurn = null;
+      this.userTurn = null;
+      if (!this.player?.playing && this.state !== "interrupted") this.set("listening");
+      return;
     }
     if (sc.turnComplete) {
       // Backup for the end_conversation tool: the learner said goodbye and the counsellor said goodbye back.

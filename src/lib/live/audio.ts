@@ -111,7 +111,7 @@ export class MicCapture {
       this.quietMs += frameMs;
       if (this.quietMs > 160) this.voicedMs = 0;
     }
-    const nowSpeaking = this.speaking ? this.quietMs < 600 : this.voicedMs >= 96;
+    const nowSpeaking = this.speaking ? this.quietMs < 600 : this.voicedMs >= 160;
     if (nowSpeaking !== this.speaking) {
       this.speaking = nowSpeaking;
       this.cb.onSpeech?.(nowSpeaking);

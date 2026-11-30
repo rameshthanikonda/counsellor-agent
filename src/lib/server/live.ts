@@ -103,10 +103,14 @@ const DESKTOP_TOOLS = [
   {
     name: "computer_open",
     description:
-      "Open an app, website or file on the user's computer: VS Code, Chrome, Firefox, Terminal, Files, Calculator, Settings, Spotify, any installed app by name, any website (optionally with a search, e.g. target 'youtube' search 'cricket highlights'), or a file in the workspace.",
+      "Open an app, website, folder or file on the user's computer: VS Code, Chrome, Firefox, Terminal, Files, Calculator, Settings, Spotify, any installed app by name; any website (optionally with a search, e.g. target 'youtube' search 'cricket highlights'); folders like Downloads, Documents, Desktop, Pictures; any file by full path or by name (it searches their home folder).",
     parametersJsonSchema: {
       type: "object",
-      properties: { target: { type: "string", description: "App name, website/URL, or file path." }, search: { type: "string", description: "Optional search terms for a website." } },
+      properties: {
+        target: { type: "string", description: "App name, website/URL, folder, or file path/name. 'new tab' opens a new browser tab." },
+        search: { type: "string", description: "Optional search terms for a website." },
+        browser: { type: "string", enum: ["chrome", "firefox", "edge", "brave"], description: "Open the website in this browser." },
+      },
       required: ["target"],
     },
   },
@@ -123,7 +127,12 @@ const DESKTOP_TOOLS = [
       required: ["path", "content"],
     },
   },
-  { name: "read_file", description: "Read a file (or list a folder) in the workspace.", parametersJsonSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
+  {
+    name: "find_files",
+    description: "Search the user's home folder (Documents, Downloads, Desktop, everywhere) for files or folders by name. Then open one with computer_open using its full path, or read it with read_file.",
+    parametersJsonSchema: { type: "object", properties: { query: { type: "string", description: "Words from the file or folder name, e.g. 'resume', 'budget xlsx'." } }, required: ["query"] },
+  },
+  { name: "read_file", description: "Read a text file anywhere in their home folder (full path) or in the workspace, or list a folder.", parametersJsonSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } },
   { name: "list_files", description: "List the files in the workspace (or a sub-folder).", parametersJsonSchema: { type: "object", properties: { path: { type: "string" } } } },
   { name: "open_in_vscode", description: "Open the workspace folder (or one file in it) in VS Code.", parametersJsonSchema: { type: "object", properties: { path: { type: "string" } } } },
   {
@@ -214,10 +223,10 @@ export function liveSystemPrompt(opts: {
   const lang = opts.lang || "en";
   const langRule =
     lang === "hi"
-      ? "- Language: this is a Hindi call. Speak natural, everyday Hindi (common English words like 'phone' or 'college' are fine). Understand the person in Hindi; if they switch to English, you may answer in English."
+      ? "- Language: this is a Hindi call. Always speak natural, everyday Hindi (common English words like 'phone' or 'college' are fine), even if they ask in English. Speech in any other language (Telugu, Tamil, Urdu…) is not for you — stay silent."
       : lang === "te"
-        ? "- Language: this is a Telugu call. Speak natural, everyday Telugu (common English words are fine). Understand the person in Telugu; if they switch to English, you may answer in English."
-        : "- Language: English only. Understand Indian accents well. Never answer in Hindi, Telugu, Urdu or any other language, even if a word sounds like one; if a word sounds foreign, just answer the question in English — never comment on language.";
+        ? "- Language: this is a Telugu call. Always speak natural, everyday Telugu (common English words are fine), even if they ask in English. Speech in any other language (Hindi, Tamil, Urdu…) is not for you — stay silent."
+        : "- Language: English only. Understand Indian accents well. Never answer in Hindi, Telugu, Urdu or any other language, even if a word sounds like one; speech in another language (Hindi, Telugu, Urdu…) is not for you — stay silent; and never comment on language.";
   const today = now.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long", year: "numeric" });
   const time = now.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" });
   const name = opts.firstName || "the person";
@@ -250,7 +259,7 @@ DOING THINGS (you can act, not just talk)
 - open_website opens any website or a search on it in a new tab (YouTube, Gmail, Maps, news, shopping, any URL). If it reports the tab was blocked, tell them to tap the "Open" button that appeared on the call screen.
 ${
   opts.desktop
-    ? `- You are running on ${name}'s own computer (${opts.desktop.platform}), so you can control it: computer_open opens any installed app (VS Code, Chrome, Terminal, Files, Calculator, Spotify…), website or file; write_file creates files (code, notes, web pages) in the workspace folder ${opts.desktop.workspace} and opens them in VS Code; read_file, list_files and open_in_vscode work there too; run_file runs code files and returns the output; run_command runs a shell command after they tap Allow on screen. Prefer computer_open over open_website for apps and sites. When writing code, write complete working code, run it to check it, and fix problems before reporting back. Never touch files outside the workspace.`
+    ? `- You are running on ${name}'s own computer (${opts.desktop.platform}), so you can control it: computer_open opens any installed app (VS Code, Chrome, Terminal, Files, Calculator, Spotify…), website or file; write_file creates files (code, notes, web pages) in the workspace folder ${opts.desktop.workspace} and opens them in VS Code; read_file, list_files and open_in_vscode work there too; find_files searches their whole home folder and computer_open opens any folder ("open my downloads") or file ("open my resume") — opening and reading are allowed anywhere in their home folder; run_file runs code files and returns the output; run_command runs a shell command after they tap Allow on screen. Prefer computer_open over open_website for apps and sites. When writing code, write complete working code, run it to check it, and fix problems before reporting back. Never change or delete files outside the workspace.`
     : "- You can't open desktop apps (VS Code, Terminal and so on) from this hosted website; that works when the app is run on their own computer at localhost. Say so briefly if asked, and offer what you can do (websites, explanations, writing the code for them to copy)."
 }
 - Inside this app: app_action does it instantly (open a page or a Settings tab such as Connectors, close it, new chat, theme, sidebar, assessment). Understand what they mean, not exact words: "show my connectors", "go to integrations", "settings then connectors" all mean Settings → connectors. Opening a page minimises this call window; use read_screen to see it and fill_screen to fill or change things there. Do it first, then confirm in a few words.
@@ -330,7 +339,7 @@ export async function createLiveToken(opts: {
                     startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_LOW,
                     endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_LOW,
                     prefixPaddingMs: 120,
-                    silenceDurationMs: 700,
+                    silenceDurationMs: 550,
                   },
                 },
                 ...modelTuning(model),
