@@ -102,8 +102,14 @@ const I = {
   vol: "M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14",
   trash: "M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6",
   play: "M5 3l14 9-14 9V3z",
+  stop: "M7 7h10v10H7z",
+  hand: "M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8a8 8 0 0 0 16 0v-3a2 2 0 0 0-4 0",
 };
 
+const HELPER = "http://127.0.0.1:47821";
+/** words that ask Nova to open / show / play something (English, Hindi, Telugu) */
+const ASKED_TO_OPEN = /\b(open|launch|start|show|play|search|google|go to|goto|visit|take me|bring up|pull up|load|look up|watch|listen|put on|navigate|browse|youtube|website|site|tab|folder|file|app|yes|yeah|sure|please do|go ahead|do it|ok(ay)?)\b|खोल|दिखा|चला|తెరువ|చూపించ|ప్లే/i;
+const HELPER_CODE_KEY = "nova_helper_code";
 const DESKTOP_TOOLS = new Set(["computer_open", "find_files", "write_file", "read_file", "list_files", "open_in_vscode", "run_file", "run_command"]);
 
 function siteLabel(url: string) {
@@ -178,6 +184,46 @@ export function resolveAppAction(args: Record<string, unknown>): UiAction[] {
   return [];
 }
 
+/** Real-time waveform of whoever is talking: the microphone while the person speaks, Nova's voice while it speaks. */
+function Waveform({ source }: { source: () => AnalyserNode | null }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const c = ref.current;
+    if (!c) return;
+    const g = c.getContext("2d");
+    if (!g) return;
+    let raf = 0;
+    const buf = new Float32Array(512);
+    const draw = () => {
+      raf = requestAnimationFrame(draw);
+      const w = (c.width = c.clientWidth * devicePixelRatio);
+      const h = (c.height = c.clientHeight * devicePixelRatio);
+      g.clearRect(0, 0, w, h);
+      const an = source();
+      g.lineWidth = 2 * devicePixelRatio;
+      g.strokeStyle = "rgba(255,255,255,0.85)";
+      g.beginPath();
+      if (!an) {
+        g.moveTo(0, h / 2);
+        g.lineTo(w, h / 2);
+      } else {
+        const n = Math.min(buf.length, an.fftSize);
+        an.getFloatTimeDomainData(buf.subarray(0, n));
+        for (let i = 0; i < n; i++) {
+          const x = (i / (n - 1)) * w;
+          const y = h / 2 + buf[i] * h * 1.6;
+          if (i) g.lineTo(x, y);
+          else g.moveTo(x, y);
+        }
+      }
+      g.stroke();
+    };
+    draw();
+    return () => cancelAnimationFrame(raf);
+  }, [source]);
+  return <canvas ref={ref} className="w-24 sm:w-32 h-8" aria-hidden="true" data-testid="live-waveform" />;
+}
+
 export default function LiveAgent(props: LiveAgentProps) {
   const { userKey, firstName, onClose, getSessionState, getScreenName, getScreen, onUiActions, memoryEnabled, onClassicVoice } = props;
   const histKey = `cc_live_history:${userKey}`;
@@ -200,11 +246,14 @@ export default function LiveAgent(props: LiveAgentProps) {
   const [userSpeaking, setUserSpeaking] = useState(false);
   const [endNote, setEndNote] = useState<string | null>(null);
   const [lang, setLang] = useState<LiveLang>("en");
-  const [desktop, setDesktop] = useState<{ enabled: boolean; workspace?: string }>({ enabled: false });
+  const [desktop, setDesktop] = useState<{ enabled: boolean; via?: "server" | "helper"; workspace?: string; platform?: string; helperFound?: boolean }>({ enabled: false });
+  const [helperCode, setHelperCode] = useState("");
+  const [helperMsg, setHelperMsg] = useState<string | null>(null);
   const [links, setLinks] = useState<{ url: string; label: string }[]>([]);
   const [approval, setApproval] = useState<{ command: string; resolve: (ok: boolean) => void } | null>(null);
   const [activity, setActivity] = useState<string | null>(null);
   const [popupHint, setPopupHint] = useState(false);
+  const [latency, setLatency] = useState<number | null>(null);
   const gender = voiceGender(voice);
   // the realistic presenter; if WebGL or the model can't load, the lightweight 3D one takes over
   const [realFailed, setRealFailed] = useState(false);
@@ -214,17 +263,47 @@ export default function LiveAgent(props: LiveAgentProps) {
   useEffect(() => {
     desktopRef.current = desktop;
   }, [desktop]);
-  // computer control is available only when the app runs on this computer (localhost)
-  useEffect(() => {
-    let off = false;
-    fetch("/api/live/desktop", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((j: { enabled?: boolean; workspace?: string }) => !off && setDesktop({ enabled: Boolean(j.enabled), workspace: j.workspace }))
-      .catch(() => undefined);
-    return () => {
-      off = true;
-    };
+  // Computer control: the app's own server when it runs at localhost, otherwise the Nova Desktop Helper
+  // running on this computer (paired once with a code), so the hosted site can use the computer too.
+  const probeDesktop = useCallback(async (code?: string) => {
+    try {
+      const j = (await (await fetch("/api/live/desktop", { cache: "no-store" })).json()) as { enabled?: boolean; workspace?: string; platform?: string };
+      if (j.enabled) {
+        setDesktop({ enabled: true, via: "server", workspace: j.workspace, platform: j.platform });
+        return true;
+      }
+    } catch {
+      // not local
+    }
+    let saved = code ?? "";
+    try {
+      if (!saved) saved = localStorage.getItem(HELPER_CODE_KEY) || "";
+    } catch {
+      // storage blocked
+    }
+    try {
+      const r = await fetch(`${HELPER}/health`, { headers: saved ? { "X-Nova-Code": saved } : {}, cache: "no-store", signal: AbortSignal.timeout(1500) });
+      const j = (await r.json()) as { ok?: boolean; paired?: boolean; workspace?: string; platform?: string };
+      if (j.ok && j.paired) {
+        try {
+          localStorage.setItem(HELPER_CODE_KEY, saved);
+        } catch {
+          // storage blocked
+        }
+        helperCodeRef.current = saved;
+        setDesktop({ enabled: true, via: "helper", workspace: j.workspace, platform: j.platform, helperFound: true });
+        return true;
+      }
+      setDesktop({ enabled: false, helperFound: Boolean(j.ok) });
+    } catch {
+      setDesktop({ enabled: false, helperFound: false });
+    }
+    return false;
   }, []);
+  const helperCodeRef = useRef("");
+  useEffect(() => {
+    queueMicrotask(() => void probeDesktop());
+  }, [probeDesktop]);
 
   const convRef = useRef<LiveConversation | null>(null);
   const lipRef = useRef<LipSync | null>(null);
@@ -319,6 +398,12 @@ export default function LiveAgent(props: LiveAgentProps) {
         if (ui.some((u) => u.action === "open_panel" || u.action === "start_assessment")) setMinimized(true);
         return { status: "done_on_screen", did: ui.map((u) => [u.action, u.panel, u.tab, u.theme].filter(Boolean).join(" ")).join("; "), note: "Done. Confirm in a few words." };
       }
+      // Only act when asked: opening sites, apps or files needs a request in what they just said.
+      if (name === "open_website" || name === "computer_open") {
+        const said = [...(convRef.current?.turns || [])].reverse().find((t) => t.role === "user" && !t.ignored)?.text || "";
+        if (!ASKED_TO_OPEN.test(said))
+          return { status: "not_requested", note: "They didn't ask you to open anything. Don't open it — just answer, and offer to open it if useful." };
+      }
       if (name === "open_website" && !desktopRef.current.enabled) {
         const url = websiteUrl(String(args.target || args.url || ""), args.search ? String(args.search) : undefined);
         const w = window.open(url, "_blank");
@@ -333,7 +418,7 @@ export default function LiveAgent(props: LiveAgentProps) {
         // the browser blocked a tab opened without a click: offer a one-tap button on the call screen
         setLinks((l) => [{ url, label: siteLabel(url) }, ...l.filter((x) => x.url !== url)].slice(0, 3));
         setPopupHint(true);
-        return { status: "button_shown", url, note: "An Open button for it is on the call screen. Say only something like 'It's ready — tap Open on your screen.' Don't say 'blocked'." };
+        return { status: "button_shown", url, note: "An Open button for it is on the screen. Say only something like 'It's ready — tap Open on your screen.' Don't say 'blocked'." };
       }
       if (name === "open_website" || DESKTOP_TOOLS.has(name)) {
         if (!desktopRef.current.enabled)
@@ -359,9 +444,10 @@ export default function LiveAgent(props: LiveAgentProps) {
                     : "Working on your computer…";
         setActivity(label);
         try {
-          const r = await fetch("/api/live/desktop", {
+          const viaHelper = desktopRef.current.via === "helper";
+          const r = await fetch(viaHelper ? `${HELPER}/tool` : "/api/live/desktop", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", ...(viaHelper ? { "X-Nova-Code": helperCodeRef.current } : {}) },
             body: JSON.stringify({ name: name === "open_website" ? "computer_open" : name, args, approved }),
           });
           const j = (await r.json().catch(() => ({}))) as { result?: Record<string, unknown> };
@@ -436,8 +522,17 @@ export default function LiveAgent(props: LiveAgentProps) {
             setUserSpeaking(s);
           },
           onError: (m) => setError(m),
+          onLatency: (ms) => {
+            setLatency(ms);
+            if (debugOn()) ((window as unknown as { __liveLatency: number[] }).__liveLatency ||= []).push(ms);
+          },
           runTool,
-          startContext: () => ({ sessionState: getSessionState(), screen: getScreenName() || undefined, memoryEnabled }),
+          startContext: () => ({
+            sessionState: getSessionState(),
+            screen: getScreenName() || undefined,
+            memoryEnabled,
+            desktopClient: desktopRef.current.enabled && desktopRef.current.via === "helper" ? { workspace: desktopRef.current.workspace || "", platform: desktopRef.current.platform || "" } : undefined,
+          }),
           onEnded: (reason) => {
             const c = convRef.current;
             if (c) persist(c.turns, c.durationMs);
@@ -540,7 +635,7 @@ export default function LiveAgent(props: LiveAgentProps) {
   }, [turns]);
   const captionRole = turns[turns.length - 1]?.role;
 
-  const label = state === "listening" && userSpeaking ? "Hearing you…" : muted && active ? "Microphone muted" : STATE_LABEL[state];
+  const label = (state === "listening" || state === "processing") && userSpeaking ? "You're speaking…" : muted && active ? "Microphone muted" : STATE_LABEL[state];
   const dot =
     conn === "connected" ? "bg-emerald-400" : conn === "offline" ? "bg-zinc-500" : "bg-amber-400 animate-pulse";
   const connText = conn === "connected" ? "Connected" : conn === "connecting" ? "Connecting" : conn === "reconnecting" ? "Reconnecting" : "Offline";
@@ -571,7 +666,7 @@ export default function LiveAgent(props: LiveAgentProps) {
     </div>
   );
   const langSeg = (
-    <div className="lv-seg" role="radiogroup" aria-label="Call language">
+    <div className="lv-seg" role="radiogroup" aria-label="Language">
       {LIVE_LANGS.map((l) => (
         <button key={l.id} type="button" role="radio" aria-checked={lang === l.id} onClick={() => setLang(l.id)} title={l.label} data-testid={`live-lang-${l.id}`}>
           {l.native}
@@ -587,6 +682,12 @@ export default function LiveAgent(props: LiveAgentProps) {
     </span>
   );
   const talking = state === "speaking";
+  const waveSource = useCallback((): AnalyserNode | null => {
+    const c = convRef.current;
+    if (!c) return null;
+    if (c.state === "speaking") return c.player?.analyser ?? null;
+    return userSpeakingRef.current ? c.micAnalyser : null;
+  }, []);
 
   // cards that need the user: blocked links, approval for a shell command, what's being done on the computer
   const actionCards = (
@@ -639,7 +740,7 @@ export default function LiveAgent(props: LiveAgentProps) {
     : "fixed inset-0 z-[80] lv-stage flex flex-col";
 
   return (
-    <div className={rootClass} role="dialog" aria-label="Voice call with Nova" data-testid="live-agent" data-state={state} data-minimized={minimized ? "1" : "0"} data-gender={gender}>
+    <div className={rootClass} role="dialog" aria-label="Nova AI assistant" data-testid="live-agent" data-state={state} data-minimized={minimized ? "1" : "0"} data-gender={gender}>
       {minimized ? (
         <div className="relative">
           <div className="flex items-center gap-2 p-3">
@@ -653,15 +754,15 @@ export default function LiveAgent(props: LiveAgentProps) {
                 {active && <span className="ml-auto tabular-nums text-white/50">{fmt(elapsed)}</span>}
               </div>
               <p className="mt-0.5 text-[13px] leading-snug text-white/90 line-clamp-2" data-testid="live-mini-caption">
-                {caption || (active ? "Ask me anything — I'm listening." : "Tap call to start talking.")}
+                {caption || (active ? "Ask me anything — I'm listening." : "Tap start to talk.")}
               </p>
             </div>
             <div className="flex flex-col gap-1 self-start -mt-1 -mr-1">
               <div className="flex">
-                <button type="button" onClick={() => setMinimized(false)} aria-label="Expand call" title="Expand" className="lv-icon-btn !w-8 !h-8" data-testid="live-expand">
+                <button type="button" onClick={() => setMinimized(false)} aria-label="Expand" title="Expand" className="lv-icon-btn !w-8 !h-8" data-testid="live-expand">
                   <Icon d={I.max} className="w-4 h-4" />
                 </button>
-                <button type="button" onClick={close} aria-label="Close call" title="Close" className="lv-icon-btn !w-8 !h-8" data-testid="live-mini-close">
+                <button type="button" onClick={close} aria-label="Close" title="Close" className="lv-icon-btn !w-8 !h-8" data-testid="live-mini-close">
                   <Icon d={I.x} className="w-4 h-4" />
                 </button>
               </div>
@@ -673,13 +774,13 @@ export default function LiveAgent(props: LiveAgentProps) {
                 <button type="button" onClick={toggleMute} aria-label={muted ? "Unmute microphone" : "Mute microphone"} className={`lv-icon-btn bg-white/10 ${muted ? "lv-danger-soft" : ""}`}>
                   <Icon d={muted ? I.micOff : I.mic} />
                 </button>
-                <button type="button" onClick={end} aria-label="End call" className="lv-icon-btn lv-danger !w-14">
-                  <Icon d={I.phone} className="w-5 h-5 rotate-[135deg]" />
+                <button type="button" onClick={end} aria-label="Stop" className="lv-icon-btn lv-danger !w-14">
+                  <Icon d={I.stop} className="w-5 h-5" />
                 </button>
               </>
             ) : (
-              <button type="button" onClick={() => void start()} aria-label="Start call" className="lv-icon-btn lv-primary !w-14">
-                <Icon d={I.phone} />
+              <button type="button" onClick={() => void start()} aria-label="Start" className="lv-icon-btn lv-primary !w-14">
+                <Icon d={I.mic} />
               </button>
             )}
           </div>
@@ -697,8 +798,13 @@ export default function LiveAgent(props: LiveAgentProps) {
                   <span className={`w-1.5 h-1.5 rounded-full ${dot}`} />
                   <span>{active ? `${connText} · ` : ""}</span>
                   <span className="tabular-nums" data-testid="live-timer">
-                    {active ? fmt(elapsed) : "Voice call"}
+                    {active ? fmt(elapsed) : "AI assistant"}
                   </span>
+                  {active && latency !== null && (
+                    <span className="tabular-nums text-white/45" title="Time from the end of your speech to the start of the reply" data-testid="live-latency">
+                      · reply {(latency / 1000).toFixed(1)} s
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -711,14 +817,14 @@ export default function LiveAgent(props: LiveAgentProps) {
               <button type="button" onClick={() => setPanel(panel === "history" ? null : "history")} aria-label="Conversation history" aria-pressed={panel === "history"} className="lv-icon-btn">
                 <Icon d={I.clock} />
               </button>
-              <button type="button" onClick={() => setPanel(panel === "settings" ? null : "settings")} aria-label="Call settings" aria-pressed={panel === "settings"} className="lv-icon-btn">
+              <button type="button" onClick={() => setPanel(panel === "settings" ? null : "settings")} aria-label="Settings" aria-pressed={panel === "settings"} className="lv-icon-btn">
                 <Icon d={I.gear} />
               </button>
               <span className="w-px h-5 bg-white/10 mx-1" />
-              <button type="button" onClick={() => setMinimized(true)} aria-label="Minimize call" title="Minimize" className="lv-icon-btn" data-testid="live-minimize">
+              <button type="button" onClick={() => setMinimized(true)} aria-label="Minimize" title="Minimize" className="lv-icon-btn" data-testid="live-minimize">
                 <Icon d={I.min} />
               </button>
-              <button type="button" onClick={close} aria-label="Close call" title="Close" className="lv-icon-btn hover:!bg-red-600" data-testid="live-close">
+              <button type="button" onClick={close} aria-label="Close" title="Close" className="lv-icon-btn hover:!bg-red-600" data-testid="live-close">
                 <Icon d={I.x} />
               </button>
             </div>
@@ -739,7 +845,6 @@ export default function LiveAgent(props: LiveAgentProps) {
               </div>
               <div className="absolute bottom-3 left-3 flex items-center gap-2 px-2.5 py-1 rounded-lg lv-nametag text-[12.5px] text-white">
                 <span className="font-semibold">Nova</span>
-                <span className="text-white/60">{LIVE_VOICES.find((v) => v.id === voice)?.label}</span>
               </div>
               {/* you */}
               <div className="absolute bottom-3 right-3 w-24 h-16 sm:w-36 sm:h-24 rounded-xl lv-self grid place-items-center" data-talking={userSpeaking && !muted ? "1" : "0"}>
@@ -756,7 +861,7 @@ export default function LiveAgent(props: LiveAgentProps) {
                 className={`lv-caption text-center text-[15px] sm:text-[17px] leading-relaxed min-h-[3rem] line-clamp-3 ${captionRole === "user" ? "text-white/60 italic" : "text-white/95"}`}
                 data-testid="live-caption"
               >
-                {caption || (state === "idle" ? `Hi${firstName ? ` ${firstName}` : ""} — start the call and ask me anything. You can interrupt me any time.` : "")}
+                {caption || (state === "idle" ? `Hi${firstName ? ` ${firstName}` : ""} — press Start and ask me anything. You can interrupt me any time.` : "")}
               </p>
               {actionCards}
               {error && (
@@ -791,15 +896,21 @@ export default function LiveAgent(props: LiveAgentProps) {
                   <button type="button" onClick={() => setPanel(panel === "transcript" ? null : "transcript")} aria-label="Captions and transcript" aria-pressed={panel === "transcript"} className="lv-round-btn hidden sm:grid">
                     <Icon d={I.list} className="w-6 h-6" />
                   </button>
-                  <button type="button" onClick={end} className="lv-end-btn" data-testid="live-end" aria-label="End call">
-                    <Icon d={I.phone} className="w-5 h-5 rotate-[135deg]" />
-                    <span>End</span>
+                  <Waveform source={waveSource} />
+                  {talking && (
+                    <button type="button" onClick={() => convRef.current?.interrupt()} className="lv-round-btn" aria-label="Interrupt" title="Interrupt (or just start talking)" data-testid="live-interrupt">
+                      <Icon d={I.hand} className="w-6 h-6" />
+                    </button>
+                  )}
+                  <button type="button" onClick={end} className="lv-end-btn" data-testid="live-end" aria-label="Stop">
+                    <Icon d={I.stop} className="w-5 h-5" />
+                    <span>Stop</span>
                   </button>
                 </>
               ) : (
                 <button type="button" onClick={() => void start(continueFrom.current || undefined)} className="lv-start-btn" data-testid="live-start">
-                  <Icon d={I.phone} className="w-5 h-5" />
-                  <span>{state === "ended" || state === "error" ? "Call again" : "Start call"}</span>
+                  <Icon d={I.mic} className="w-5 h-5" />
+                  <span>{state === "ended" || state === "error" ? "Start again" : "Start"}</span>
                 </button>
               )}
               <div className="hidden sm:flex items-center gap-2 pl-2">
@@ -838,7 +949,7 @@ export default function LiveAgent(props: LiveAgentProps) {
                     {genderSeg}
                   </div>
                   <div>
-                    <span className="block mb-1.5 text-white/60 text-[12px]">Call language{active ? " (switches now, keeps the conversation)" : ""}</span>
+                    <span className="block mb-1.5 text-white/60 text-[12px]">Language{active ? " (switches now, keeps the conversation)" : ""}</span>
                     {langSeg}
                   </div>
                   <label className="block">
@@ -864,10 +975,35 @@ export default function LiveAgent(props: LiveAgentProps) {
                     </div>
                     <p className="mt-1.5 text-[11px] text-white/45">“Harder” ignores more background noise (noisy room, speakers); “Easier” suits a quiet room or headphones.</p>
                   </fieldset>
-                  <div className="text-[11px] text-white/55 leading-relaxed rounded-xl bg-white/5 p-3" data-testid="live-desktop-note">
-                    {desktop.enabled
-                      ? `Computer control is on: Nova can open apps and websites, and create and run code in ${desktop.workspace}. Shell commands always ask you first.`
-                      : "Computer control (opening VS Code and other apps, running code) works when this app runs on your own computer at localhost. Websites open in a new tab."}
+                  <div className="text-[11.5px] text-white/65 leading-relaxed rounded-xl bg-white/5 p-3 space-y-2" data-testid="live-desktop-note">
+                    <div className="text-white/80 font-medium text-[12px]">This computer</div>
+                    {desktop.enabled ? (
+                      <p data-testid="live-desktop-on">
+                        Connected{desktop.via === "helper" ? " through Nova Desktop Helper" : ""}. Nova can open apps, folders, files and websites, and create and run code in {desktop.workspace}. Shell commands always ask you first.
+                      </p>
+                    ) : (
+                      <>
+                        <p>
+                          To let Nova open apps, files and folders and run code on this computer, run <code className="px-1 rounded bg-black/40">npm run nova-helper</code> in the project folder{desktop.helperFound ? " — it's running; enter its pairing code:" : ", then enter the pairing code it shows:"}
+                        </p>
+                        <div className="flex gap-2">
+                          <input value={helperCode} onChange={(e) => setHelperCode(e.target.value.toUpperCase())} placeholder="XXXX-XXXX-XXXX" className="lv-input flex-1 !py-1.5 !text-[14px] tracking-wider" aria-label="Pairing code" data-testid="live-helper-code" />
+                          <button
+                            type="button"
+                            className="px-3 rounded-xl bg-white text-black text-[12px] font-semibold"
+                            data-testid="live-helper-connect"
+                            onClick={async () => {
+                              setHelperMsg("Connecting…");
+                              const ok = await probeDesktop(helperCode.trim());
+                              setHelperMsg(ok ? "Connected." : "Couldn't connect — is the helper running, and is the code right?");
+                            }}
+                          >
+                            Connect
+                          </button>
+                        </div>
+                        {helperMsg && <p className="text-white/55">{helperMsg}</p>}
+                      </>
+                    )}
                   </div>
                   <div className="text-[11px] text-white/45 leading-relaxed">
                     {model ? `Real-time model: ${model}. ` : ""}Your voice goes straight to the speech model over an encrypted connection using a single-use key; nothing is recorded. Transcripts of past conversations stay in this browser.

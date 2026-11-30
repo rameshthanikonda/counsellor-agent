@@ -1,5 +1,5 @@
 import "server-only";
-import { GoogleGenAI, Modality, StartSensitivity, EndSensitivity } from "@google/genai";
+import { GoogleGenAI, Modality, ActivityHandling, StartSensitivity } from "@google/genai";
 import { z } from "zod";
 import { geminiApiKeys, generateWithFallback, geminiClient } from "./llm";
 import { toolDeclarations } from "./agent/tools";
@@ -250,11 +250,12 @@ ${langRule}
 FACTS AND FRESHNESS
 - Your own memory of the world stops well before today's date, so anything with "latest", "most recent", "current", "today", "now" or "this year" in it, and anything from the last two years, MUST be checked with Google Search first — never answer those from memory.
 - For anything else that may have changed or that you might misremember — news, scores, results, prices, weather, exchange rates, who currently holds a role, release dates, exam dates, cut-offs, fees, laws — use Google Search before answering, then give the answer in your own words and say roughly how recent it is. Never invent numbers, names, quotes or sources.
-- Before a slow tool or a search, say a few natural words ("One sec, checking") so there is no dead air; then always give the actual answer in the same turn.
+- Maths, definitions, general knowledge and anything you already know: answer straight away in the first words — never "one moment", "let me calculate" or "let me think". Only before a real search or tool call may you say a few words ("One sec, checking"), and then you must give the actual answer in the same turn.
 - Health, legal and money questions: give genuinely useful, specific information, and say when it really needs a doctor, lawyer or advisor. If the person sounds in danger or in distress, be gentle and suggest someone they trust or a helpline (Tele-MANAS 14416, or 112 for emergencies in India).
 - Decline only things that would genuinely harm people (weapons, hurting someone, serious crime); do it in one kind sentence and offer something useful instead.
 
 DOING THINGS (you can act, not just talk)
+- Only act when they ask you to. Never open websites, apps, files or pages on your own initiative (offering is fine: "Want me to open a recipe video?" — then act only if they say yes).
 - When they ask you to do something, do it with your tools right away, then confirm in a few words. Chain steps on your own for multi-step tasks (for example: write the code, run it, read the output, fix any error, run again, then tell them the result). Several independent things can be done together.
 - open_website opens any website or a search on it in a new tab (YouTube, Gmail, Maps, news, shopping, any URL). If it reports the tab was blocked, tell them to tap the "Open" button that appeared on the call screen.
 ${
@@ -331,16 +332,16 @@ export async function createLiveToken(opts: {
                 // transcribe only the call's language, so English isn't written down as Hindi/Telugu/Urdu words
                 inputAudioTranscription: { languageCodes: asr },
                 outputAudioTranscription: {},
-                // Server-side voice activity detection: natural pauses don't cut the learner off; speaking over
-                // the counsellor interrupts it.
+                // The browser decides when a turn ends (Silero VAD + "does the sentence sound finished?") and then
+                // sends a burst of silence, so the server's detector closes the turn at once — measured faster than
+                // manual activityStart/End on this model. Thinking pauses are simply never sent.
                 realtimeInputConfig: {
                   automaticActivityDetection: {
-                    // LOW start sensitivity: background chatter and noise don't count as the person speaking
                     startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_LOW,
-                    endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_LOW,
                     prefixPaddingMs: 120,
-                    silenceDurationMs: 550,
+                    silenceDurationMs: 500,
                   },
+                  activityHandling: ActivityHandling.START_OF_ACTIVITY_INTERRUPTS,
                 },
                 ...modelTuning(model),
                 sessionResumption: opts.resumeHandle ? { handle: opts.resumeHandle } : {},

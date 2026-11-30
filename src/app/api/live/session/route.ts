@@ -21,6 +21,8 @@ const StartSchema = z.object({
   memoryEnabled: z.boolean().optional().catch(undefined),
   skip: z.array(z.string().max(160)).max(12).optional().catch(undefined),
   lang: z.string().max(5).optional().catch(undefined),
+  /** the browser reached the Nova Desktop Helper on this computer (hosted site) */
+  desktopClient: z.object({ workspace: z.string().max(300), platform: z.string().max(20) }).optional().catch(undefined),
 });
 const EndSchema = z.object({
   action: z.literal("end"),
@@ -62,10 +64,13 @@ export async function POST(req: NextRequest) {
     const memories = memoryEnabled ? await listMemories(ownerId).catch(() => []) : [];
     const context = !body.resumeHandle && body.history?.length ? await conversationContext(body.history) : "";
     const lang = isLiveLang(body.lang) ? body.lang : "en";
-    const desktop = desktopEnabled(req.headers.get("host"));
+    const local = desktopEnabled(req.headers.get("host"));
+    const helper = !local && body.desktopClient ? body.desktopClient : null;
+    const desktop = local || Boolean(helper);
+    const plat = (p: string) => (p === "linux" ? "Linux" : p === "darwin" ? "macOS" : p === "win32" ? "Windows" : "their OS");
     const systemInstruction = liveSystemPrompt({
       lang,
-      desktop: desktop ? { workspace: WORKSPACE, platform: process.platform === "linux" ? "Linux" : process.platform === "darwin" ? "macOS" : "Windows" } : null,
+      desktop: local ? { workspace: WORKSPACE, platform: plat(process.platform) } : helper ? { workspace: helper.workspace || "~/Nova-Workspace", platform: plat(helper.platform) } : null,
       firstName: (user.name || "").split(" ")[0] || undefined,
       state: cleanState(body.sessionState),
       memories,

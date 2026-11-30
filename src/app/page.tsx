@@ -1496,6 +1496,18 @@ export default function CareerCounsellorPage() {
   useEffect(() => {
     runUiActionsRef.current = runUiActions;
   });
+  // Warm the browser cache with the voice presenter (model + textures) once someone is signed in, so the call
+  // screen shows a live face immediately instead of loading it when Voice is pressed.
+  useEffect(() => {
+    if (!isSignedInUser) return;
+    const id = setTimeout(() => {
+      for (const g of ["female", "male"])
+        for (const f of ["poster.jpg", "poster-face.jpg", "model.fbx", "head.jpg", "head_n.jpg", "body.jpg", "body_n.jpg", "opacity.png"])
+          void fetch(`/live/avatars/${g}/${f}`, { priority: "low" } as RequestInit).catch(() => undefined);
+      void import("@/components/live/RealAvatar");
+    }, 2500);
+    return () => clearTimeout(id);
+  }, [isSignedInUser]);
   // Live voice reads the learner's state / screen and drives the app through these stable callbacks.
   const getLiveSessionState = useCallback(() => sessionStateRef.current, []);
   const getLiveScreenName = useCallback(() => screenNameRef.current, []);

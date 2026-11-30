@@ -22,12 +22,12 @@ function csp(dev: boolean) {
   const firebase = "https://*.firebaseapp.com https://*.googleapis.com https://apis.google.com https://www.gstatic.com";
   return [
     "default-src 'self'",
-    `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""} https://apis.google.com https://www.gstatic.com`,
+    `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'${dev ? " 'unsafe-eval'" : ""} https://apis.google.com https://www.gstatic.com`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https://*.googleusercontent.com",
     "media-src 'self' blob: data:",
     "font-src 'self' data:",
-    `connect-src 'self' ${firebase} https://identitytoolkit.googleapis.com https://securetoken.googleapis.com wss://generativelanguage.googleapis.com${dev ? " ws: wss:" : ""}`,
+    `connect-src 'self' ${firebase} https://identitytoolkit.googleapis.com https://securetoken.googleapis.com wss://generativelanguage.googleapis.com http://127.0.0.1:47821${dev ? " ws: wss:" : ""}`,
     "frame-src https://*.firebaseapp.com https://accounts.google.com",
     "object-src 'none'",
     "base-uri 'self'",

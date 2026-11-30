@@ -154,6 +154,7 @@ export default function RealAvatar({
         for (const [b] of rest) rest.set(b, { q: b.quaternion.clone(), p: b.position.clone() });
         fbx.updateMatrixWorld(true);
         host.dataset.webgl = "ready";
+        host.style.backgroundImage = "none";
         try {
           if (localStorage.getItem("liveDebug") === "1")
             (window as unknown as { __ra: unknown }).__ra = { names, bones: Object.keys(bones), THREE, bonesObj: bones, scene, camera, rest };
@@ -204,11 +205,14 @@ export default function RealAvatar({
     const io = new IntersectionObserver(([en]) => (visible = en.isIntersecting));
     io.observe(host);
 
-    let debug: { jaw: number; jawWhileSilent: number; silentFor: number; frames: number; blinks: number } | null = null;
+    type Dbg = { jaw: number; jawWhileSilent: number; silentFor: number; frames: number; blinks: number };
+    let debug: Dbg | null = null;
     try {
       if (localStorage.getItem("liveDebug") === "1") {
-        debug = { jaw: 0, jawWhileSilent: 0, silentFor: 0, frames: 0, blinks: 0 };
-        (window as unknown as { __avatar: typeof debug }).__avatar = debug;
+        // one counter for the whole session, even if the avatar is re-created (minimise / expand)
+        const w = window as unknown as { __avatar?: Dbg };
+        debug = w.__avatar || { jaw: 0, jawWhileSilent: 0, silentFor: 0, frames: 0, blinks: 0 };
+        w.__avatar = debug;
       }
     } catch {
       // storage blocked
@@ -290,7 +294,7 @@ export default function RealAvatar({
 
         // ----- mouth from the voice -----
         const talk = speaking ? 1 : 0;
-        a.jaw = smooth(a.jaw, vis.jaw * talk, 38, dt);
+        a.jaw = smooth(a.jaw, Math.min(1, vis.jaw * 1.15) * talk, 40, dt);
         a.round = smooth(a.round, vis.round * talk, 28, dt);
         a.wide = smooth(a.wide, vis.wide * talk, 28, dt);
         a.closed = smooth(a.closed, vis.closed * talk, 40, dt);
@@ -298,9 +302,9 @@ export default function RealAvatar({
         const open = a.jaw * (1 - a.closed);
         a.smile = smooth(a.smile, 0.25 + emo.happy * 0.7 - emo.concern * 0.3 + (st === "listening" ? 0.1 : 0), 3, dt);
         // face bones: local x points up (lips, corners, cheeks, brows move along x); the jaw opens about z
-        setRot(bones.MJaw, 0, 0, open * 0.24 + a.round * 0.03);
-        setPos(bones.MUpperLip, open * 0.16 + a.fric * 0.08, 0, 0);
-        setPos(bones.MBottomLip, -open * 0.22 + a.closed * 0.12, 0, 0);
+        setRot(bones.MJaw, 0, 0, open * 0.3 + a.round * 0.03);
+        setPos(bones.MUpperLip, open * 0.2 + a.fric * 0.08, 0, 0);
+        setPos(bones.MBottomLip, -open * 0.28 + a.closed * 0.12, 0, 0);
         for (const [s, side] of [["L", 1], ["R", -1]] as const) {
           setPos(bones[`${s}MouthCorner`], a.smile * 0.45 + a.wide * 0.08, 0, side * (a.round * 0.25 - a.wide * 0.15));
           setPos(bones[`${s}Cheek`], a.smile * 0.3, 0, 0);
@@ -362,7 +366,16 @@ export default function RealAvatar({
     };
   }, [drive, gender, onFail]);
 
-  return <div ref={hostRef} className={className} data-testid="avatar-3d" data-kind="real" />;
+  // a still of the presenter shows instantly while the 3D model loads (then the live render takes over)
+  return (
+    <div
+      ref={hostRef}
+      className={className}
+      data-testid="avatar-3d"
+      data-kind="real"
+      style={{ backgroundImage: `url(/live/avatars/${gender}/poster${compact ? "-face" : ""}.jpg)`, backgroundSize: "cover", backgroundPosition: "center 30%" }}
+    />
+  );
 }
 
 /* Rig calibration (Rocketbox / 3ds Max biped): arms from the T-pose down beside the body. */

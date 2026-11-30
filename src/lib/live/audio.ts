@@ -10,6 +10,8 @@
  */
 
 
+import { SileroVad } from "./silero";
+
 export function bytesToBase64(buf: ArrayBuffer): string {
   const b = new Uint8Array(buf);
   let s = "";
@@ -56,6 +58,15 @@ export class MicCapture {
   private quietMs = 0;
   /** the last few frames before speech starts, so the first syllable isn't cut by the noise gate */
   private preroll: ArrayBuffer[] = [];
+  /** neural voice-activity detector (Silero); null until loaded or if it can't run here */
+  private vad: SileroVad | null = null;
+  private stopped = false;
+  /** the microphone signal, for the live waveform */
+  analyser: AnalyserNode | null = null;
+  /** speech probability of the latest frame (Silero), or -1 when only loudness is used */
+  get speechProb() {
+    return this.vad ? this.vad.prob : -1;
+  }
 
   /** 0 = hard to interrupt, 1 = very easy. */
   sensitivity = 0.6;
@@ -81,6 +92,14 @@ export class MicCapture {
     }
     await ctx.audioWorklet.addModule("/live/pcm-capture.js");
     this.src = ctx.createMediaStreamSource(this.stream);
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 512;
+    this.src.connect(this.analyser);
+    void SileroVad.load().then((v) => {
+      if (this.stopped || !v) return;
+      v.reset();
+      this.vad = v;
+    });
     this.node = new AudioWorkletNode(ctx, "pcm-capture");
     this.node.port.onmessage = (e: MessageEvent<{ pcm: ArrayBuffer; rms: number }>) => this.onFrame(e.data.pcm, e.data.rms);
     this.src.connect(this.node);
@@ -102,8 +121,16 @@ export class MicCapture {
     const out = this.cb.outputLevel?.() ?? 0;
     // A voice must stand clearly above the room noise — and above the counsellor's own echo while it talks.
     const echoFloor = out > 0.02 ? 0.01 + out * 0.1 * (1.5 - this.sensitivity) : 0;
-    const threshold = Math.max(this.noise * (3.6 - this.sensitivity), 0.014 + (1 - this.sensitivity) * 0.01, echoFloor);
-    const voiced = rms > threshold;
+    let voiced: boolean;
+    if (this.vad) {
+      // neural VAD: it must sound like a human voice (not clicks, breath, fans, music) and be clearly audible
+      this.vad.push(new Int16Array(pcm));
+      const loud = rms > Math.max(this.noise * 2, 0.008, echoFloor);
+      voiced = loud && this.vad.prob > 0.62 - this.sensitivity * 0.2;
+    } else {
+      const threshold = Math.max(this.noise * (3.6 - this.sensitivity), 0.014 + (1 - this.sensitivity) * 0.01, echoFloor);
+      voiced = rms > threshold;
+    }
     if (voiced) {
       this.voicedMs += frameMs;
       this.quietMs = 0;
@@ -111,7 +138,8 @@ export class MicCapture {
       this.quietMs += frameMs;
       if (this.quietMs > 160) this.voicedMs = 0;
     }
-    const nowSpeaking = this.speaking ? this.quietMs < 600 : this.voicedMs >= 160;
+    // with the neural VAD a pause is recognised quickly; the turn manager decides whether it ends the turn
+    const nowSpeaking = this.speaking ? this.quietMs < (this.vad ? 260 : 600) : this.voicedMs >= 120;
     if (nowSpeaking !== this.speaking) {
       this.speaking = nowSpeaking;
       this.cb.onSpeech?.(nowSpeaking);
@@ -120,11 +148,11 @@ export class MicCapture {
     // assistant's own echo never reach it. The few frames before speech are replayed so no syllable is lost.
     if (!voiced && !this.speaking) {
       this.preroll.push(pcm);
-      if (this.preroll.length > 8) this.preroll.shift();
+      if (this.preroll.length > 16) this.preroll.shift(); // ~0.5 s: the VAD needs a moment to be sure it's speech
       this.cb.onChunk(bytesToBase64(new Int16Array(pcm.byteLength / 2).buffer));
       return;
     }
-    if (this.preroll.length && out <= 0.02) for (const f of this.preroll) this.cb.onChunk(bytesToBase64(f));
+    for (const f of this.preroll) this.cb.onChunk(bytesToBase64(f));
     this.preroll = [];
     this.cb.onChunk(bytesToBase64(pcm));
   }
@@ -143,6 +171,8 @@ export class MicCapture {
   }
 
   stop() {
+    this.stopped = true;
+    this.vad = null;
     try {
       this.node?.port.close();
       this.node?.disconnect();
@@ -162,6 +192,10 @@ export class Player {
   private gain: GainNode;
   private duck: GainNode;
   private sources = new Set<AudioBufferSourceNode>();
+  private timing = new Map<AudioBufferSourceNode, { start: number; dur: number }>();
+  /** seconds of the current reply that were generated / that have already been played out loud */
+  private respQueued = 0;
+  private respEnded = 0;
   private nextTime = 0;
   private volume = 1;
   private timeBuf: Float32Array<ArrayBuffer>;
@@ -203,15 +237,35 @@ export class Player {
     src.start(at);
     this.nextTime = at + buf.duration;
     this.sources.add(src);
+    this.timing.set(src, { start: at, dur: buf.duration });
+    this.respQueued += buf.duration;
     src.onended = () => {
+      this.respEnded += buf.duration;
+      this.timing.delete(src);
       this.sources.delete(src);
       if (!this.sources.size) this.onDrained?.();
     };
     if (wasIdle) this.onStart?.();
   }
 
+  /** A new reply starts: reset the "how much of it was heard" counters. */
+  markResponse() {
+    this.respQueued = 0;
+    this.respEnded = 0;
+  }
+
+  /** Share (0..1) of the current reply that has actually been played (used to trim interrupted transcripts). */
+  playedFraction(): number {
+    if (!this.respQueued) return 1;
+    let played = this.respEnded;
+    const now = this.ctx.currentTime;
+    for (const t of this.timing.values()) played += Math.min(t.dur, Math.max(0, now - t.start));
+    return Math.min(1, played / this.respQueued);
+  }
+
   /** Stop instantly (the learner interrupted). */
   flush() {
+    this.timing.clear();
     for (const s of this.sources) {
       s.onended = null;
       try {

@@ -48,3 +48,17 @@ export function foreignShare(text: string, lang: LiveLang): number {
   const bad = other + (lang === "hi" ? 0 : deva) + (lang === "te" ? 0 : telugu);
   return ok + bad === 0 ? 0 : bad / (ok + bad);
 }
+
+/** Drop words written in a script the call language doesn't use (e.g. stray Devanagari in an English call). */
+export function cleanForLang(text: string, lang: LiveLang): string {
+  const allowed = lang === "hi" ? /[\u0900-\u097F]/ : lang === "te" ? /[\u0C00-\u0C7F]/ : null;
+  return text
+    .split(/(\s+)/)
+    .filter((w) => {
+      if (/^\s+$/.test(w) || !w) return true;
+      const foreign = /[\u0370-\u1FFF\u3040-\u9FFF\uAC00-\uD7AF]/.test(w) && !(allowed && allowed.test(w));
+      return !foreign;
+    })
+    .join("")
+    .replace(/\s{2,}/g, " ");
+}

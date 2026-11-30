@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // vendored runtime files (ONNX Runtime Web for the Silero VAD)
+    "public/live/vad/**",
   ]),
 ]);
 
