@@ -1002,6 +1002,7 @@ export default function LiveAgent(props: LiveAgentProps) {
                           </button>
                         </div>
                         {helperMsg && <p className="text-white/55">{helperMsg}</p>}
+                        <p className="text-white/45">If Chrome asks to let this site “access other apps and services on this device”, choose Allow — that is how it reaches the helper.</p>
                       </>
                     )}
                   </div>
