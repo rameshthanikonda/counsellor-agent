@@ -27,30 +27,29 @@ function readEnv(): { key: string; model: string } {
 export const groqConfigured = () => Boolean(readEnv().key);
 
 const PREFERRED = [/llama-3\.3-70b/, /llama-4/, /gpt-oss-120b/, /qwen/, /llama/, /gpt-oss/];
-let chosen: { key: string; model: string; at: number } | null = null;
-let coolUntil = 0;
+let chosen: { key: string; model: string; at: number; all: string[] } | null = null;
+const coolUntil = new Map<string, number>(); // per model: Groq rate-limits each model separately
 
-async function pickModel(key: string, configured: string): Promise<string> {
-  if (configured) return configured;
-  if (chosen && chosen.key === key && Date.now() - chosen.at < 6 * 3600_000) return chosen.model;
-  let model = "llama-3.3-70b-versatile";
+/** Usable Groq chat models for this key, best first (the configured one first when set). */
+async function pickModels(key: string, configured: string): Promise<string[]> {
+  if (chosen && chosen.key === key && Date.now() - chosen.at < 6 * 3600_000) return configured ? [configured, ...chosen.all.filter((m) => m !== configured)] : chosen.all;
+  let model = configured || "llama-3.3-70b-versatile";
+  let all: string[] = [];
   try {
     const r = await fetch("https://api.groq.com/openai/v1/models", { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(5000) });
     if (r.ok) {
-      const ids: string[] = ((await r.json())?.data || []).map((m: { id: string }) => m.id).filter((id: string) => !/whisper|tts|guard|embed|vision|audio/i.test(id));
-      for (const re of PREFERRED) {
-        const hit = ids.find((id) => re.test(id));
-        if (hit) {
-          model = hit;
-          break;
-        }
-      }
+      const ids: string[] = ((await r.json())?.data || []).map((m: { id: string }) => m.id).filter((id: string) => !/whisper|tts|guard|embed|vision|audio|orpheus|compound/i.test(id));
+      const ranked: string[] = [];
+      for (const re of PREFERRED) for (const id of ids) if (re.test(id) && !ranked.includes(id)) ranked.push(id);
+      all = ranked;
+      if (!configured && ranked[0]) model = ranked[0];
     }
   } catch {
     // keep the default
   }
-  chosen = { key, model, at: Date.now() };
-  return model;
+  all = [model, ...all.filter((m) => m !== model)];
+  chosen = { key, model, at: Date.now(), all };
+  return all;
 }
 
 /** One plain-text answer from Groq, or null if Groq is not configured / unavailable. */
@@ -60,30 +59,32 @@ export async function groqAnswer(
   opts: { maxTokens?: number; timeoutMs?: number } = {}
 ): Promise<{ text: string; model: string } | null> {
   const { key, model: configured } = readEnv();
-  if (!key || Date.now() < coolUntil) return null;
-  const model = await pickModel(key, configured);
-  try {
-    const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model,
-        temperature: 0.5,
-        max_tokens: opts.maxTokens ?? 900,
-        messages: [{ role: "system", content: system }, ...messages.slice(-12).map((m) => ({ role: m.role, content: m.content.slice(0, 6000) }))],
-      }),
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
-    });
-    if (!r.ok) {
-      if (r.status === 429) coolUntil = Date.now() + Number(r.headers.get("retry-after") || 30) * 1000;
-      if (r.status === 404 || r.status === 400) chosen = null; // model retired: pick again next time
-      console.warn(`[groq] ${model} HTTP ${r.status}`);
-      return null;
+  if (!key) return null;
+  const models = (await pickModels(key, configured)).filter((m) => (coolUntil.get(m) || 0) <= Date.now()).slice(0, 3);
+  for (const model of models) {
+    try {
+      const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          temperature: 0.5,
+          max_tokens: opts.maxTokens ?? 900,
+          messages: [{ role: "system", content: system }, ...messages.slice(-12).map((m) => ({ role: m.role, content: m.content.slice(0, 6000) }))],
+        }),
+        signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
+      });
+      if (!r.ok) {
+        if (r.status === 429) coolUntil.set(model, Date.now() + Math.min(120, Number(r.headers.get("retry-after") || 30)) * 1000);
+        if (r.status === 404 || r.status === 400) chosen = null; // model retired: list again next time
+        console.warn(`[groq] ${model} HTTP ${r.status}; trying the next Groq model`);
+        continue;
+      }
+      const text = (await r.json())?.choices?.[0]?.message?.content?.trim();
+      if (text) return { text, model: `groq:${model}` };
+    } catch (err) {
+      console.warn("[groq] unavailable:", err instanceof Error ? err.message : err);
     }
-    const text = (await r.json())?.choices?.[0]?.message?.content?.trim();
-    return text ? { text, model: `groq:${model}` } : null;
-  } catch (err) {
-    console.warn("[groq] unavailable:", err instanceof Error ? err.message : err);
-    return null;
   }
+  return null;
 }
