@@ -152,15 +152,20 @@ export async function chatModels(ai?: GoogleGenAI): Promise<string[]> {
 }
 
 /** Speech models for the current key: configured ones it can use, then any other TTS model it offers. */
+/** Speech models any configured key can use (each key is tried in turn by restMediaGenerate). */
 export async function speechModels(): Promise<string[]> {
   const configured = ttsModels();
-  const key = geminiApiKey();
-  if (!key) return configured;
-  const { names } = await keyModels(key);
-  if (!names) return configured;
-  const usable = configured.filter((m) => names.has(m));
-  const extra = [...names].filter((m) => /tts/.test(m) && !usable.includes(m)).sort((a, b) => rank(b) - rank(a));
-  const out = [...usable, ...extra].slice(0, 4);
+  const keys = geminiApiKeys();
+  if (!keys.length) return configured;
+  const all = new Set<string>();
+  for (const key of keys) {
+    const { names } = await keyModels(key);
+    names?.forEach((m) => /tts/.test(m) && all.add(m));
+  }
+  if (!all.size) return configured;
+  const usable = configured.filter((m) => all.has(m));
+  const extra = [...all].filter((m) => !usable.includes(m)).sort((a, b) => rank(b) - rank(a));
+  const out = [...usable, ...extra].slice(0, 5);
   return out.length ? out : configured;
 }
 

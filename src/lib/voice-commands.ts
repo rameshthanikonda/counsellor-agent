@@ -32,7 +32,7 @@ export type VoiceCommand =
   | { type: "exit" }
   | { type: "help" }
   | { type: "language"; lang: VoiceLang }
-  | { type: "web"; query: string; open: boolean };
+  | { type: "web"; query: string; open: boolean; url?: string; title?: string };
 
 /** Lower-case, drop punctuation and polite openers/closers; keeps Hindi (Devanagari) and Telugu letters. */
 export function normalizeUtterance(raw: string): string {
@@ -129,6 +129,61 @@ const WEB_RULES: Array<[RegExp, (m: RegExpMatchArray) => VoiceCommand]> = [
   [/^(.+?) (?:सर्च करो|खोजो|ढूंढो|search karo|వెతుకు|సెర్చ్ చెయ్యి|సెర్చ్ చేయి|search cheyyi)$/, (m) => ({ type: "web", query: m[1], open: false })],
 ];
 
+/** Well-known sites the voice opens directly (no AI call). */
+const KNOWN_SITES: Record<string, [string, string]> = {
+  youtube: ["https://www.youtube.com", "YouTube"],
+  google: ["https://www.google.com", "Google"],
+  gmail: ["https://mail.google.com", "Gmail"],
+  wikipedia: ["https://www.wikipedia.org", "Wikipedia"],
+  linkedin: ["https://www.linkedin.com", "LinkedIn"],
+  naukri: ["https://www.naukri.com", "Naukri"],
+  indeed: ["https://www.indeed.com", "Indeed"],
+  internshala: ["https://internshala.com", "Internshala"],
+  coursera: ["https://www.coursera.org", "Coursera"],
+  udemy: ["https://www.udemy.com", "Udemy"],
+  nptel: ["https://nptel.ac.in", "NPTEL"],
+  swayam: ["https://swayam.gov.in", "SWAYAM"],
+  "khan academy": ["https://www.khanacademy.org", "Khan Academy"],
+  github: ["https://github.com", "GitHub"],
+  leetcode: ["https://leetcode.com", "LeetCode"],
+  "jee main": ["https://jeemain.nta.nic.in", "JEE Main"],
+  jee: ["https://jeemain.nta.nic.in", "JEE Main"],
+  "jee advanced": ["https://jeeadv.ac.in", "JEE Advanced"],
+  neet: ["https://neet.nta.nic.in", "NEET"],
+  nta: ["https://nta.ac.in", "National Testing Agency"],
+  cuet: ["https://cuet.nta.nic.in", "CUET"],
+  nirf: ["https://www.nirfindia.org", "NIRF"],
+  josaa: ["https://josaa.nic.in", "JoSAA"],
+  ugc: ["https://www.ugc.gov.in", "UGC"],
+  aicte: ["https://www.aicte-india.org", "AICTE"],
+  "national scholarship portal": ["https://scholarships.gov.in", "National Scholarship Portal"],
+  nsp: ["https://scholarships.gov.in", "National Scholarship Portal"],
+  "scholarship portal": ["https://scholarships.gov.in", "National Scholarship Portal"],
+  digilocker: ["https://www.digilocker.gov.in", "DigiLocker"],
+  cbse: ["https://www.cbse.gov.in", "CBSE"],
+  upsc: ["https://upsc.gov.in", "UPSC"],
+  ssc: ["https://ssc.gov.in", "SSC"],
+  "career india": ["https://www.careerindia.com", "Careers360"],
+  shiksha: ["https://www.shiksha.com", "Shiksha"],
+  "national career service": ["https://www.ncs.gov.in", "National Career Service"],
+  ncs: ["https://www.ncs.gov.in", "National Career Service"],
+};
+const NATIVE_SITE_NAMES: Record<string, string> = {
+  यूट्यूब: "youtube", गूगल: "google", लिंक्डइन: "linkedin", नौकरी: "naukri",
+  యూట్యూబ్: "youtube", గూగుల్: "google", లింక్డ్ఇన్: "linkedin",
+};
+
+/** "youtube", "the NEET", "nptel.ac.in", "youtube dot com" → a URL to open directly, or null. */
+export function siteFor(raw: string): { url: string; title: string } | null {
+  let t = raw.trim().replace(/^(?:the|my)\s+/, "").replace(/\s+dot\s+/g, ".").replace(/\s+(?:website|site|web site|app|page|portal|home page)$/, "").trim();
+  t = NATIVE_SITE_NAMES[t] || t;
+  const known = KNOWN_SITES[t];
+  if (known) return { url: known[0], title: known[1] };
+  const d = t.replace(/\s+(ac|gov|nic|co|edu|org)\s+in$/, ".$1.in").replace(/\s+(com|in|org|net|edu|io|ai|co|info)$/, ".$1").replace(/\s+/g, "");
+  if (/^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|in|org|net|edu|gov|io|ai|co|info)$/.test(d)) return { url: `https://${d}`, title: d.replace(/^www\./, "") };
+  return null;
+}
+
 /** Returns the command a phrase asks for, or null when it is a question for the counsellor. */
 export function parseVoiceCommand(raw: string): VoiceCommand | null {
   const s = normalizeUtterance(raw);
@@ -139,6 +194,13 @@ export function parseVoiceCommand(raw: string): VoiceCommand | null {
       const m = s.match(re);
       if (m) return typeof out === "function" ? out(m) : out;
     }
+  }
+  if (words <= 8) {
+    const direct =
+      s.match(/^(?:open|go to|visit|launch|show me|take me to|open up)(?: the)? (.+)$/) ||
+      s.match(/^(.+?) (?:खोलो|खोल दो|ओपन करो|kholo|open karo|తెరువు|ఓపెన్ చెయ్యి|ఓపెన్ చేయి|open cheyyi)$/);
+    const site = direct ? siteFor(direct[1].replace(/ (?:website|site|वेबसाइट|వెబ్‌సైట్|వెబ్సైట్)$/, "")) : null;
+    if (site) return { type: "web", query: site.title, open: true, url: site.url, title: site.title };
   }
   if (words <= 14) {
     for (const [re, fn] of WEB_RULES) {
@@ -155,7 +217,7 @@ export function parseVoiceCommand(raw: string): VoiceCommand | null {
 /** The question sent to the counsellor for a web request (it searches, opens and reads the page with its tools). */
 export function webPrompt(cmd: { query: string; open: boolean }): string {
   return cmd.open
-    ? `Find the official website for "${cmd.query}", open it for me, read it, and tell me the key points in a few sentences.`
+    ? `Find the official website for "${cmd.query}", read it, and tell me the key points in a few sentences. Open it on my screen with control_app (action open_url, the exact https URL).`
     : `Search the web for "${cmd.query}" and tell me what you find from official or reliable sources, in a few sentences.`;
 }
 
@@ -234,7 +296,7 @@ type PhraseKey =
   | "greeting" | "newChat" | "journey" | "followups" | "lab" | "human" | "settings" | "profile" | "plugins"
   | "roadmap" | "report" | "light" | "dark" | "sidebarOpen" | "sidebarClose" | "scrollUp" | "scrollDown" | "nothingToScroll"
   | "previousChat" | "noPrevious" | "closed" | "nothingOpen" | "busy" | "ok" | "goodbye" | "nothingToRepeat" | "noAnswer"
-  | "fullOnScreen" | "help" | "linkOpened" | "linkBlocked" | "langSwitched" | "searching"
+  | "fullOnScreen" | "help" | "linkOpened" | "linkBlocked" | "langSwitched" | "searching" | "opening"
   | "assessIntro" | "assessResume" | "questionOf" | "likertScale" | "mcScale" | "sayNumber" | "sayLetter" | "assessDone"
   | "assessPaused" | "unanswered" | "submitting" | "assessLoading" | "assessFail" | "gotIt" | "englishQuestions";
 
@@ -277,7 +339,12 @@ const PHRASES: Record<PhraseKey, Record<VoiceLang, string>> = {
     te: "కెరీర్ గురించి ఏ ప్రశ్న అయినా అడగండి. ఇలా కూడా చెప్పవచ్చు: కొత్త చాట్, జర్నీ తెరువు, అసెస్‌మెంట్ మొదలుపెట్టు, ఏదైనా వెబ్‌సైట్ తెరువు, ఇంగ్లీష్ లేదా హిందీ, లైట్ మోడ్, మళ్ళీ చెప్పు, ఆపు, లేదా బై.",
   },
   linkOpened: { en: "I've opened {title} in a new tab.", hi: "{title} नए टैब में खोल दिया।", te: "{title} కొత్త ట్యాబ్‌లో తెరిచాను." },
-  linkBlocked: { en: "Your browser blocked the new tab, so tap Open on your screen to see the site.", hi: "ब्राउज़र ने नया टैब रोक दिया, साइट देखने के लिए स्क्रीन पर ओपन दबाइए।", te: "బ్రౌజర్ కొత్త ట్యాబ్‌ను ఆపింది, సైట్ చూడటానికి స్క్రీన్‌పై ఓపెన్ నొక్కండి." },
+  linkBlocked: {
+    en: "It's on your screen, just tap Open. Tip: allow pop-ups for this site and I'll open pages for you directly.",
+    hi: "लिंक आपकी स्क्रीन पर है, बस ओपन दबाइए। इस साइट के लिए पॉप-अप चालू कर दें, तो मैं पेज सीधे खोल दूँगी।",
+    te: "లింక్ మీ స్క్రీన్‌పై ఉంది, ఓపెన్ నొక్కండి. ఈ సైట్‌కి పాప్-అప్‌లు అనుమతిస్తే, నేను పేజీలు నేరుగా తెరుస్తాను.",
+  },
+  opening: { en: "Opening {title}.", hi: "{title} खोल रही हूँ।", te: "{title} తెరుస్తున్నాను." },
   langSwitched: { en: "Sure, let's talk in English.", hi: "ज़रूर, अब हिंदी में बात करते हैं।", te: "సరే, ఇప్పుడు తెలుగులో మాట్లాడుకుందాం." },
   searching: { en: "Let me look that up.", hi: "एक मिनट, देखती हूँ।", te: "ఒక్క నిమిషం, చూస్తాను." },
   assessIntro: {
@@ -301,8 +368,25 @@ const PHRASES: Record<PhraseKey, Record<VoiceLang, string>> = {
   englishQuestions: { en: "", hi: "सवाल अंग्रेज़ी में पढ़ूँगी।", te: "ప్రశ్నలు ఇంగ్లీష్‌లో చదువుతాను." },
 };
 
-export function phrase(key: PhraseKey, lang: VoiceLang, vars: Record<string, string | number> = {}): string {
-  let s = PHRASES[key][lang] ?? PHRASES[key].en;
+/** Extra ways of saying common lines, so the voice doesn't sound scripted. */
+const VARIANTS: Partial<Record<PhraseKey, Record<VoiceLang, string[]>>> = {
+  greeting: {
+    en: ["Hi{name}! Lovely to hear from you. What's on your mind today?", "Hello{name}! I'm here. Ask me anything, career, college, exams, whatever's on your mind."],
+    hi: ["हाय{name}! बताइए, आज किस बारे में बात करें?", "नमस्ते{name}! मैं यहाँ हूँ। करियर, कॉलेज या एग्ज़ाम, कुछ भी पूछिए।"],
+    te: ["హలో{name}! ఈరోజు దేని గురించి మాట్లాడుకుందాం?", "నమస్తే{name}! నేను ఇక్కడే ఉన్నాను. కెరీర్, కాలేజ్, పరీక్షలు, ఏదైనా అడగండి."],
+  },
+  ok: { en: ["Sure.", "Alright!", "No problem."], hi: ["ज़रूर।", "ठीक है।"], te: ["సరే.", "అలాగే."] },
+  newChat: { en: ["Fresh start! New chat's ready.", "Okay, clean slate. New chat."], hi: ["नई चैट तैयार है।"], te: ["కొత్త చాట్ రెడీ."] },
+  journey: { en: ["Here you go, your journey.", "Opening your journey now."], hi: ["आपकी जर्नी खोल दी।"], te: ["మీ జర్నీ తెరిచాను."] },
+  closed: { en: ["Done, closed it.", "Closed!"], hi: ["बंद कर दिया।"], te: ["మూసేశాను."] },
+  searching: { en: ["Let me check that for you.", "Give me a sec, looking it up."], hi: ["एक सेकंड, देखती हूँ।"], te: ["ఒక్క క్షణం, చూస్తాను."] },
+};
+
+/** The line to say; pass `pick` (e.g. Math.random()) to vary the wording among natural alternatives. */
+export function phrase(key: PhraseKey, lang: VoiceLang, vars: Record<string, string | number> = {}, pick?: number): string {
+  const alts = pick === undefined ? [] : VARIANTS[key]?.[lang] ?? [];
+  const pool = [PHRASES[key][lang] ?? PHRASES[key].en, ...alts];
+  let s = pool[pick === undefined ? 0 : Math.floor(pick * pool.length) % pool.length];
   for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(String(v));
   return s.replace(/\{name\}/g, "");
 }

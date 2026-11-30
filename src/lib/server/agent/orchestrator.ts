@@ -11,6 +11,7 @@ import { applyFacts, extractFacts, factsForModel } from "../documents";
 import { ChatAttachment, DocumentFacts, SessionState, WorkflowStage } from "../../types";
 import { describeAssessment, runOfflineTurn, shortlistTable } from "./offline";
 import { buildSystemPrompt } from "./prompt";
+import { groqAnswer } from "../groq";
 import { executeTool, newArtifacts, PluginKey, toolDeclarations, toolLabel, TurnArtifacts, ToolContext } from "./tools";
 import { verifyAnswer } from "./verifier";
 
@@ -306,6 +307,19 @@ async function runAgentTurnInner(input: TurnInput, emit: (e: AgentEvent) => void
 
   const limited = async (reason: string) => {
     console.warn("[agent] limited mode:", reason);
+    // Last-resort model: Groq answers open questions in plain text when every Gemini key is exhausted.
+    if (!scored && !latest.content.trim().startsWith("/")) {
+      const system =
+        buildSystemPrompt(state, { docsEnabled: false, webEnabled: false, language, catalogVersion: catalog.version, catalogReviewed: catalog.reviewedAt, voice }) +
+        "\n\n# Right now\nYour tools and web search are unavailable for this answer. Answer from what you know, say that fees, cut-offs and dates must be checked on the official site, and do not output code blocks or cards.";
+      const g = await groqAnswer(system, messages.map((m) => ({ role: m.role === "assistant" ? "assistant" : "user", content: m.content })), { maxTokens: voice ? 300 : 900 });
+      if (g) {
+        models.add(g.model);
+        const v = verifyAnswer(g.text, { language, groundingText: "" });
+        emit({ type: "replace", text: v.text });
+        return finish({ reply: v.text, model: g.model }, "ok", v.flags);
+      }
+    }
     const r = await runOfflineTurn(latest.content, ctx, scored);
     emit({ type: "replace", text: r.reply });
     return finish({ reply: r.reply, offline: true, assessmentResult: scored ? state.psychometricScores : undefined }, "limited");

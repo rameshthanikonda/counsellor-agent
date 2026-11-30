@@ -240,6 +240,17 @@ export interface WebSource {
   kind: "read" | "search";
 }
 
+/** Something the agent does on the learner's screen (from the control_app tool). */
+export interface UiAction {
+  action: "open_panel" | "new_chat" | "theme" | "sidebar" | "start_assessment" | "open_url" | "scroll";
+  panel?: "journey" | "followups" | "settings" | "profile" | "lab" | "plugins" | "humanSupport";
+  theme?: "light" | "dark";
+  open?: boolean;
+  url?: string;
+  title?: string;
+  to?: "top" | "bottom";
+}
+
 /** A page the agent suggests the learner opens in their own browser. */
 export interface OpenLink {
   url: string;

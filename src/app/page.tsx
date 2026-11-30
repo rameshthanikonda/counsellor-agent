@@ -79,7 +79,7 @@ import {
   signOutFirebase,
   subscribeFirebaseAuth,
 } from "@/lib/firebase";
-import { ActionMilestone, AssessmentSubmission, ChatAttachment, ChatMessage, CounsellingReport, LearnerProfile, SessionState } from "@/lib/types";
+import { UiAction, ActionMilestone, AssessmentSubmission, ChatAttachment, ChatMessage, CounsellingReport, LearnerProfile, SessionState } from "@/lib/types";
 
 const INITIAL_STATE: SessionState = {
   stage: "LEARNER",
@@ -282,6 +282,7 @@ export default function CareerCounsellorPage() {
   }, [messages]);
 
   const isLoadingRef = useRef(false);
+  const runUiActionsRef = useRef<(actions: UiAction[]) => void>(() => {});
   useEffect(() => {
     isLoadingRef.current = isLoading;
   }, [isLoading]);
@@ -746,7 +747,7 @@ export default function CareerCounsellorPage() {
   const executeSend = async (
     content: string,
     pendingAttachments: ChatAttachment[],
-    extra?: { assessmentSubmission?: AssessmentSubmission; voice?: boolean; language?: string }
+    extra?: { assessmentSubmission?: AssessmentSubmission; voice?: boolean; language?: string; onDelta?: (text: string) => void }
   ) => {
     const userMeta = createMessageMeta("u");
     const userMsg: ChatMessage = {
@@ -863,6 +864,7 @@ export default function CareerCounsellorPage() {
               else if (event === "final") data = payload;
               else if (event === "error") failure = String(payload.message || "error");
               setLive({ text, steps });
+              if (event === "delta" || event === "replace") extra?.onDelta?.(text);
             }
           }
           if (!data) throw new Retryable(failure || "stream interrupted", 1500 * attempt);
@@ -914,9 +916,11 @@ export default function CareerCounsellorPage() {
       messagesRef.current = finalMessages;
       setMessages(finalMessages);
       syncCurrentSession(finalMessages, nextState);
+      // The counsellor asked to change something on screen (control_app tool).
+      if (Array.isArray(data.uiActions) && data.uiActions.length) runUiActionsRef.current(data.uiActions as UiAction[]);
     } catch {
       if (controller.signal.aborted && !timedOut) {
-        setErrorBanner("Stopped. You can ask again any time.");
+        if (!extra?.voice) setErrorBanner("Stopped. You can ask again any time.");
       } else {
         // Every retry failed (offline, or the server is down): answer in the chat instead of a red error.
         const meta = createMessageMeta("a");
@@ -1412,14 +1416,35 @@ export default function CareerCounsellorPage() {
   }, [isSignedInUser]);
 
   /** A spoken question: one chat turn (short spoken-style answer, in the voice language). */
-  const askByVoice = async (text: string, lang: VoiceLang): Promise<{ text: string | null; links?: ChatMessage["openLinks"] }> => {
+  const askByVoice = async (
+    text: string,
+    lang: VoiceLang,
+    onPartial?: (text: string) => void
+  ): Promise<{ text: string | null; links?: ChatMessage["openLinks"] }> => {
+    // If the learner talked over the previous answer, it is being cancelled: give it a moment to stop.
+    for (let i = 0; i < 15 && isLoadingRef.current; i++) await new Promise((r) => setTimeout(r, 200));
     if (isLoadingRef.current) return { text: phrase("busy", lang) };
     const before = messagesRef.current.length;
-    await executeSend(text, [], { voice: true, language: langInfo(lang).chatLanguage });
+    await executeSend(text, [], { voice: true, language: langInfo(lang).chatLanguage, onDelta: onPartial });
     const added = messagesRef.current.slice(before);
     const answer = [...added].reverse().find((m) => m.role === "assistant");
     return { text: answer?.content?.trim() || null, links: answer?.openLinks };
   };
+
+  /** Carries out what the counsellor did with control_app (websites are opened from the link card / voice). */
+  const runUiActions = (actions: UiAction[]) => {
+    for (const a of actions.slice(0, 4)) {
+      if (a.action === "open_panel" && a.panel) runVoiceCommand({ type: "open", panel: a.panel }, "en");
+      else if (a.action === "theme" && a.theme) theme.setTheme(a.theme);
+      else if (a.action === "sidebar") runVoiceCommand({ type: "sidebar", open: a.open !== false }, "en");
+      else if (a.action === "scroll") runVoiceCommand({ type: "scroll", to: a.to === "top" ? "top" : "bottom" }, "en");
+      else if (a.action === "new_chat") setTimeout(() => handleNewChat(), 1200);
+      else if (a.action === "start_assessment") setTimeout(() => void sendMessage("/assess"), 300);
+    }
+  };
+  useEffect(() => {
+    runUiActionsRef.current = runUiActions;
+  });
 
   /** Waits for the counsellor's reply after message number `before` (e.g. once the assessment is submitted). */
   const waitForVoiceReply = async (before: number): Promise<string | null> => {
@@ -1435,7 +1460,7 @@ export default function CareerCounsellorPage() {
 
   /** A spoken website command; returns the short confirmation the voice says (in the voice language). */
   const runVoiceCommand = (cmd: VoiceCommand, lang: VoiceLang): string => {
-    const P = (k: Parameters<typeof phrase>[0], vars?: Record<string, string>) => phrase(k, lang, vars);
+    const P = (k: Parameters<typeof phrase>[0], vars?: Record<string, string>) => phrase(k, lang, vars, Math.random());
     const openPanel = (fn: () => void, said: string) => {
       setMobileSidebarOpen(false);
       fn();
@@ -2479,6 +2504,7 @@ export default function CareerCounsellorPage() {
         <VoiceMode
           onClose={() => setVoiceOpen(false)}
           onAsk={askByVoice}
+          onCancel={() => abortControllerRef.current?.abort()}
           onCommand={runVoiceCommand}
           onStartAssessment={() => {
             setActiveModal(null);

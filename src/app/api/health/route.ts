@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { geminiApiKey, geminiApiKeys, mediaAvailable, mediaFailure, modelStatus, ttsModels } from "@/lib/server/llm";
 import { storageBackend } from "@/lib/server/store";
+import { groqConfigured } from "@/lib/server/groq";
 
 /** Lightweight status endpoint for demos and monitoring (no secrets). */
 export async function GET() {
@@ -9,6 +10,7 @@ export async function GET() {
     aiConfigured: Boolean(geminiApiKey()),
     /** How many Gemini keys are configured (primary + backups); never the keys themselves. */
     aiKeys: geminiApiKeys().length,
+    backupModel: groqConfigured() ? "groq" : null,
     models: modelStatus().map(({ model, available, retryInSec }) => ({ model, available, retryInSec })),
     voice: { available: mediaAvailable(ttsModels()), note: mediaFailure(ttsModels()) },
     storage: storageBackend(),

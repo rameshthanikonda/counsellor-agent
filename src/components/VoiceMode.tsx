@@ -118,13 +118,16 @@ export default function VoiceMode({
   onAsk,
   onCommand,
   onStartAssessment,
+  onCancel,
   messageCount,
   waitForReply,
   firstName,
 }: {
   onClose: () => void;
   /** Sends a question to the counsellor (in `lang`); resolves with the answer text and any links it opened. */
-  onAsk: (text: string, lang: VoiceLang) => Promise<VoiceAnswer>;
+  onAsk: (text: string, lang: VoiceLang, onPartial?: (text: string) => void) => Promise<VoiceAnswer>;
+  /** Stops the answer being generated (the learner talked over it). */
+  onCancel?: () => void;
   /** Runs a website command; returns the short spoken confirmation in `lang`. */
   onCommand: (cmd: VoiceCommand, lang: VoiceLang) => string;
   /** Puts the assessment card on screen (no AI call). */
@@ -172,6 +175,7 @@ export default function VoiceMode({
   const listenRef = useRef<() => void>(() => {});
   const bargeRef = useRef<(speaking: string, onBarge: () => void) => void>(() => {});
   const handleRef = useRef<(text: string) => void>(() => {});
+  const askingRef = useRef(false);
 
   useEffect(() => {
     langRef.current = lang;
@@ -463,6 +467,7 @@ export default function VoiceMode({
       if (opts.bargeIn !== false) {
         startBargeListener(text, () => {
           interrupted = true;
+          if (askingRef.current) onCancel?.();
           chime("interrupt");
           stopAudioRef.current();
           try {
@@ -484,7 +489,7 @@ export default function VoiceMode({
       if (recRef.current) stopRecognition();
       return "done";
     },
-    [chime, go, speakDevice, speakNatural, startBargeListener]
+    [chime, go, onCancel, speakDevice, speakNatural, startBargeListener]
   );
 
   /** Speak, then go back to listening (unless the learner interrupted — then their words are handled). */
@@ -713,7 +718,8 @@ export default function VoiceMode({
   );
 
   /* ---------- one spoken turn ---------- */
-  const tryOpen = useCallback((links: OpenLink[] | undefined, wanted: boolean): string => {
+  /** Open a site in a new tab; if the browser blocks it, show an Open button. Returns what to say. */
+  const tryOpen = useCallback((links: OpenLink[] | undefined, wanted: boolean, direct = false): string => {
     const L = langRef.current;
     const first = links?.find((l) => /^https?:\/\//.test(l.url));
     if (!first || !wanted) return "";
@@ -724,9 +730,10 @@ export default function VoiceMode({
     } catch {
       win = null;
     }
-    if (win) return ` ${phrase("linkOpened", L, { title: first.title || "the site" })}`;
+    const title = first.title || "the site";
+    if (win) return direct ? phrase("opening", L, { title }) : ` ${phrase("linkOpened", L, { title })}`;
     setLink(first);
-    return ` ${phrase("linkBlocked", L)}`;
+    return direct ? `${phrase("opening", L, { title })} ${phrase("linkBlocked", L)}` : ` ${phrase("linkBlocked", L)}`;
   }, []);
 
   const handleUtterance = useCallback(
@@ -741,7 +748,7 @@ export default function VoiceMode({
       if (assess.current.active && (await handleAssessmentReply(text))) return;
 
       const cmd = parseVoiceCommand(text);
-      if (cmd?.type === "stop") return say(phrase("ok", L));
+      if (cmd?.type === "stop") return say(phrase("ok", L, {}, Math.random()));
       if (cmd?.type === "repeat") return say(lastReply.current || phrase("nothingToRepeat", L));
       if (cmd?.type === "help") {
         lastReply.current = phrase("help", L);
@@ -761,27 +768,59 @@ export default function VoiceMode({
       if (cmd?.type === "assessment") return startAssessment();
 
       let out: string;
-      if (cmd && cmd.type !== "web") {
+      if (cmd?.type === "web" && cmd.url) {
+        out = tryOpen([{ url: cmd.url, title: cmd.title || cmd.query, reason: "" }], true, true);
+        setCompact(true);
+      } else if (cmd && cmd.type !== "web") {
         out = onCommand(cmd, L);
         setCompact(true);
       } else {
         const question = cmd?.type === "web" ? webPrompt(cmd) : text;
         go("thinking");
         setReply("");
-        setLink(null);
+        // Start talking as soon as the first sentence is ready, while the rest is still being written.
+        let first: { text: string; done: Promise<"done" | "interrupted"> } | null = null;
+        const onPartial = (md: string) => {
+          if (first || run !== runRef.current || closedRef.current) return;
+          const fences = (md.match(/```/g) || []).length;
+          const safe = fences % 2 ? md.slice(0, md.lastIndexOf("```")) : md;
+          const plain = toSpokenReply(safe, 4000).text;
+          const m = plain.match(/^(.{20,240}?[.!?।])\s+\S/);
+          if (m) first = { text: m[1], done: speak(m[1]) };
+        };
         let answer: VoiceAnswer = { text: null };
+        askingRef.current = true;
         try {
-          answer = await onAsk(question, L);
+          answer = await onAsk(question, L, onPartial);
         } catch {
           answer = { text: null };
+        } finally {
+          askingRef.current = false;
         }
         if (run !== runRef.current || closedRef.current) return;
         if (!answer.text) out = phrase("noAnswer", L);
         else {
           const spoken = toSpokenReply(answer.text);
           out = spoken.text + (spoken.truncated ? ` ${phrase("fullOnScreen", L)}` : "");
-          out += tryOpen(answer.links, cmd?.type === "web" ? cmd.open : OPEN_INTENT.test(text));
+          const wantOpen = cmd?.type === "web" ? cmd.open : OPEN_INTENT.test(text);
+          // If the counsellor didn't attach a link, open a search for the site instead of nothing.
+          const links = answer.links?.length
+            ? answer.links
+            : wantOpen && cmd?.type === "web"
+              ? [{ url: `https://www.google.com/search?q=${encodeURIComponent(`${cmd.query} official website`)}`, title: cmd.query, reason: "" }]
+              : undefined;
+          out += tryOpen(links, wantOpen);
           setCompact(true);
+        }
+        const started = first as { text: string; done: Promise<"done" | "interrupted"> } | null;
+        if (started) {
+          lastReply.current = out;
+          addTurn("ai", out);
+          if ((await started.done) === "interrupted" || run !== runRef.current || closedRef.current) return;
+          const rest = out.startsWith(started.text) ? out.slice(started.text.length).trim() : out;
+          if (rest) return say(rest);
+          stamp(lastSpeechAt);
+          return listenRef.current();
         }
       }
       lastReply.current = out;
@@ -828,7 +867,7 @@ export default function VoiceMode({
         // Level meter unavailable: voice still works, the orb just breathes.
       }
       lastSpeechAt.current = Date.now();
-      const greeting = phrase("greeting", langRef.current, { name: firstName ? ` ${firstName}` : "" });
+      const greeting = phrase("greeting", langRef.current, { name: firstName ? ` ${firstName}` : "" }, Math.random());
       lastReply.current = greeting;
       await say(greeting);
     };

@@ -162,7 +162,8 @@ test("voice: Hindi and Telugu commands", () => {
 test("voice: web requests become search / open-and-read", () => {
   assert.deepEqual(parseVoiceCommand("Search for NEET 2027 cut-off"), { type: "web", query: "neet 2027 cut off", open: false });
   assert.deepEqual(parseVoiceCommand("open the JEE Main website and read it"), { type: "web", query: "jee main", open: true });
-  assert.deepEqual(parseVoiceCommand("NIRF website kholo"), { type: "web", query: "nirf", open: true });
+  assert.deepEqual(parseVoiceCommand("NIRF website kholo"), { type: "web", query: "NIRF", open: true, url: "https://www.nirfindia.org", title: "NIRF" });
+  assert.deepEqual(parseVoiceCommand("IIT Hyderabad website kholo"), { type: "web", query: "iit hyderabad", open: true });
   assert.equal(parseVoiceCommand("open journey")?.type, "open");
 });
 
@@ -193,4 +194,20 @@ test("voice: barge-in vs our own echo", () => {
   assert.equal(isBargeIn("रुको", speaking), true);
   assert.equal(phrase("greeting", "en", { name: " Ravi" }).startsWith("Hey Ravi!"), true);
   assert.equal(phrase("greeting", "te").includes("{name}"), false);
+});
+
+import { siteFor } from "../src/lib/voice-commands";
+
+test("voice: well-known sites and spoken domains open directly", () => {
+  assert.deepEqual(parseVoiceCommand("open youtube"), { type: "web", query: "YouTube", open: true, url: "https://www.youtube.com", title: "YouTube" });
+  assert.equal((parseVoiceCommand("go to the NPTEL website") as { url?: string })?.url, "https://nptel.ac.in");
+  assert.equal((parseVoiceCommand("open nptel.ac.in") as { url?: string })?.url, "https://nptel.ac.in");
+  assert.equal((parseVoiceCommand("open coursera dot org") as { url?: string })?.url, "https://coursera.org");
+  assert.equal((parseVoiceCommand("यूट्यूब खोलो") as { url?: string })?.url, "https://www.youtube.com");
+  assert.equal(siteFor("journey"), null);
+  assert.equal(parseVoiceCommand("open journey")?.type, "open"); // app panels still win
+  assert.equal(parseVoiceCommand("open the JEE Main website and read it")?.type, "web"); // read -> counsellor reads it
+  assert.equal((parseVoiceCommand("open the JEE Main website and read it") as { url?: string }).url, undefined);
+  const v = new Set(Array.from({ length: 30 }, (_, i) => phrase("greeting", "en", { name: "" }, i / 30)));
+  assert.ok(v.size >= 3, "greetings vary");
 });
