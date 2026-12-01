@@ -52,9 +52,13 @@ const launched = new Map<string, number[]>();
 let lastOpened = "";
 
 function launch(cmd: string, args: string[], tag?: string): Promise<{ ok: boolean; error?: string }> {
+  // Windows: everything (URLs, files, folders, apps on the PATH or registered) opens through `start`
+  const viaStart = process.platform === "win32" && (cmd === "xdg-open" || cmd === "explorer" || cmd === "open");
+  const exe = viaStart ? "cmd.exe" : cmd;
+  const argv = viaStart ? ["/c", "start", '""', ...args.map((a) => `"${a}"`)] : args;
   return new Promise((resolve) => {
     try {
-      const child = spawn(cmd, args, { env: guiEnv(), detached: true, stdio: "ignore", cwd: os.homedir() });
+      const child = spawn(/* turbopackIgnore: true */ exe, argv, { env: guiEnv(), detached: true, stdio: "ignore", windowsVerbatimArguments: viaStart });
       if (tag && child.pid) {
         launched.set(tag, [...(launched.get(tag) || []), child.pid]);
         lastOpened = tag;
@@ -82,6 +86,14 @@ function launch(cmd: string, args: string[], tag?: string): Promise<{ ok: boolea
 
 const which = (bin: string) =>
   new Promise<string | null>((r) => execFile(process.platform === "win32" ? "where" : "which", [bin], (err, out) => r(err ? null : out.split("\n")[0].trim() || null)));
+
+/** Windows names for the common apps (opened with `start`). */
+const WIN_APPS: Record<string, string> = {
+  vscode: "code", chrome: "chrome", firefox: "firefox", browser: "https://www.google.com", terminal: "wt", files: "explorer",
+  calculator: "calc", "text editor": "notepad", settings: "ms-settings:", spotify: "spotify:", slack: "slack:", discord: "discord:",
+  zoom: "zoommtg:", vlc: "vlc", libreoffice: "soffice", writer: "winword", calc: "excel", impress: "powerpnt", camera: "microsoft.windows.camera:",
+  "system monitor": "taskmgr",
+};
 
 /** Common names people say → launch commands (first one found wins). */
 const APPS: Record<string, string[][]> = {
@@ -230,7 +242,7 @@ function findDesktopEntry(name: string): string | null {
   return best?.id || null;
 }
 
-const BROWSERS: Record<string, string[]> = {
+const BROWSERS: Record<string, string[]> = process.platform === "win32" ? { chrome: ["chrome"], firefox: ["firefox"], edge: ["msedge"], brave: ["brave"] } : {
   chrome: ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"],
   firefox: ["firefox"],
   edge: ["microsoft-edge", "microsoft-edge-stable"],
@@ -238,6 +250,12 @@ const BROWSERS: Record<string, string[]> = {
 };
 
 async function inBrowser(name: string, url: string): Promise<Record<string, unknown> | null> {
+  if (process.platform === "win32") {
+    const exe = (BROWSERS[name] || [])[0];
+    if (!exe) return null;
+    const r = await launch("xdg-open", [exe, url].join(" ").split(" ").slice(0, 1).concat([url]));
+    return r.ok ? { status: "opened", url, browser: name } : null;
+  }
   for (const bin of BROWSERS[name] || []) {
     if (await which(bin)) {
       const r = await launch(bin, name === "firefox" ? ["--new-tab", url] : [url]);
@@ -266,7 +284,11 @@ export async function openTarget(target: string, query?: string, browser?: strin
   }
   const key = ALIAS[raw.toLowerCase()] || raw.toLowerCase();
   // installed apps first ("open spotify" → the app if installed, else the website)
-  if (!query && APPS[key]) {
+  if (!query && process.platform === "win32" && WIN_APPS[key]) {
+    const r = await launch("xdg-open", [WIN_APPS[key]], key);
+    if (r.ok) return { status: "opened", app: key };
+  }
+  if (!query && APPS[key] && process.platform !== "win32") {
     for (const [cmd, ...args] of APPS[key]) {
       if (cmd === "xdg-open" || (await which(cmd))) {
         const r = await launch(cmd, args, key);
@@ -348,6 +370,13 @@ export async function closeApp(target: string): Promise<Record<string, unknown>>
     }
   }
   launched.delete(key);
+  if (!closed && process.platform === "win32") {
+    const exe: Record<string, string> = { vscode: "Code.exe", calculator: "CalculatorApp.exe", "text editor": "notepad.exe", files: "explorer.exe", spotify: "Spotify.exe", vlc: "vlc.exe", slack: "slack.exe", zoom: "Zoom.exe", writer: "WINWORD.EXE", calc: "EXCEL.EXE", impress: "POWERPNT.EXE" };
+    if (exe[key] && key !== "files") {
+      const ok = await new Promise<boolean>((r) => execFile("taskkill", ["/IM", exe[key]], (err) => r(!err)));
+      if (ok) closed++;
+    }
+  }
   if (!closed && process.platform !== "win32") {
     for (const name of CLOSE_BY_NAME[key] || []) {
       const ok = await new Promise<boolean>((r) => execFile("pkill", ["-x", name], (err) => r(!err)));
@@ -411,7 +440,7 @@ export async function openInVsCode(target?: string): Promise<{ ok: boolean; erro
 }
 
 const RUNNERS: Record<string, (f: string) => [string, string[]] | string> = {
-  ".py": (f) => ["python3", ["-u", f]],
+  ".py": (f) => [process.platform === "win32" ? "python" : "python3", ["-u", f]],
   ".js": (f) => ["node", [f]],
   ".mjs": (f) => ["node", [f]],
   ".ts": (f) => ["npx", ["--yes", "tsx", f]],
@@ -428,7 +457,8 @@ const RUNNERS: Record<string, (f: string) => [string, string[]] | string> = {
 function exec(cmd: string, args: string[] | null, timeoutMs: number, stdin?: string): Promise<Record<string, unknown>> {
   return new Promise((resolve) => {
     const started = Date.now();
-    const child = args ? spawn(cmd, args, { cwd: WORKSPACE, env: guiEnv() }) : spawn("bash", ["-lc", cmd], { cwd: WORKSPACE, env: guiEnv() });
+    const shell = process.platform === "win32" ? spawn("cmd.exe", ["/d", "/s", "/c", cmd], { cwd: WORKSPACE, env: guiEnv() }) : null;
+    const child = args ? spawn(cmd, args, { cwd: WORKSPACE, env: guiEnv() }) : shell || spawn("bash", ["-lc", cmd], { cwd: WORKSPACE, env: guiEnv() });
     let out = "";
     let err = "";
     const cap = (s: string, d: Buffer) => (s.length < 20_000 ? s + d.toString() : s);

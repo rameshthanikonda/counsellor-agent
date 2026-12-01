@@ -56,11 +56,13 @@ async function pickModels(key: string, configured: string): Promise<string[]> {
 export async function groqAnswer(
   system: string,
   messages: { role: "user" | "assistant"; content: string }[],
-  opts: { maxTokens?: number; timeoutMs?: number } = {}
+  opts: { maxTokens?: number; timeoutMs?: number; prefer?: RegExp } = {}
 ): Promise<{ text: string; model: string } | null> {
   const { key, model: configured } = readEnv();
   if (!key) return null;
-  const models = (await pickModels(key, configured)).filter((m) => (coolUntil.get(m) || 0) <= Date.now()).slice(0, 3);
+  let models = (await pickModels(key, configured)).filter((m) => (coolUntil.get(m) || 0) <= Date.now());
+  if (opts.prefer) models = [...models.filter((m) => opts.prefer!.test(m)), ...models.filter((m) => !opts.prefer!.test(m))];
+  models = models.slice(0, 3);
   for (const model of models) {
     try {
       const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -108,7 +110,7 @@ export async function groqTranscribeFull(wav: Uint8Array, language?: string, mod
       const form = new FormData();
       form.append("file", new Blob([wav as BlobPart], { type: "audio/wav" }), "turn.wav");
       form.append("model", m);
-      form.append("response_format", language ? "json" : "verbose_json");
+      form.append("response_format", "verbose_json"); // per-segment confidence: lets us drop text invented from noise
       form.append("temperature", "0");
       if (language) form.append("language", language);
       const r = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
@@ -122,11 +124,49 @@ export async function groqTranscribeFull(wav: Uint8Array, language?: string, mod
         return null;
       }
       if (!r.ok) continue;
-      const j = (await r.json()) as { text?: string; language?: string };
-      const text = String(j?.text || "").trim();
+      const j = (await r.json()) as {
+        text?: string;
+        language?: string;
+        segments?: { text?: string; avg_logprob?: number; no_speech_prob?: number; compression_ratio?: number }[];
+      };
+      // Whisper sometimes "hears" words in background chatter or hum: keep only segments it is confident are speech
+      const segs = (j.segments || []).filter(
+        (g) => (g.no_speech_prob ?? 0) < 0.5 && (g.avg_logprob ?? 0) > -0.8 && (g.compression_ratio ?? 1) < 2.4
+      );
+      const text = (j.segments?.length ? segs.map((g) => g.text || "").join(" ") : String(j?.text || "")).replace(/\s+/g, " ").trim();
       return text ? { text, language: j.language } : null;
     } catch {
       // try the next model
+    }
+  }
+  return null;
+}
+
+/** Web search through Groq (gpt-oss with the built-in browser_search tool, free tier): slower, but available. */
+export async function groqSearch(query: string): Promise<string | null> {
+  const { key } = readEnv();
+  if (!key) return null;
+  for (const model of ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]) {
+    try {
+      const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: "user", content: `${query}\n\nSearch the web and answer in at most 80 words, plain sentences, and say how recent the information is.` }],
+          tools: [{ type: "browser_search" }],
+          max_tokens: 1500,
+        }),
+        signal: AbortSignal.timeout(25_000),
+      });
+      if (!r.ok) continue;
+      const text = String((await r.json())?.choices?.[0]?.message?.content || "")
+        .replace(/【[^】]*】/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (text) return text;
+    } catch {
+      // next model
     }
   }
   return null;

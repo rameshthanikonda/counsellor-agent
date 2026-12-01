@@ -5,7 +5,7 @@ import { checkRateLimit } from "@/lib/server/security";
 import { captureServerError } from "@/lib/server/errors";
 import { cleanState } from "@/lib/server/agent/orchestrator";
 import { executeTool, newArtifacts, ToolContext } from "@/lib/server/agent/tools";
-import { isLiveServerTool, thinkDeeply } from "@/lib/server/live";
+import { isLiveServerTool, searchWeb, thinkDeeply } from "@/lib/server/live";
 import { geminiApiKey, geminiClient } from "@/lib/server/llm";
 
 export const maxDuration = 60;
@@ -80,6 +80,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "INVALID_REQUEST", message: "That request couldn't be read." }, { status: 400 });
   }
   if (!isLiveServerTool(body.name)) return NextResponse.json({ result: { status: "unknown_tool", name: body.name } });
+  if (body.name === "search_web") {
+    const a = body.args || {};
+    const result = await searchWeb(String(a.query || a.q || a.search || a.question || ""));
+    return NextResponse.json({ result });
+  }
   if (body.name === "think_deeply") {
     const a = body.args || {};
     // the speech model names the argument loosely (question, query, prompt, description…): take whatever it sent

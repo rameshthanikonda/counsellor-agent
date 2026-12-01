@@ -2,7 +2,7 @@ import "server-only";
 import { GoogleGenAI, Modality, ActivityHandling, StartSensitivity } from "@google/genai";
 import { z } from "zod";
 import { geminiApiKeys, generateWithFallback, geminiClient } from "./llm";
-import { groqAnswer } from "./groq";
+import { groqAnswer, groqSearch } from "./groq";
 import { toolDeclarations } from "./agent/tools";
 import { SessionState } from "../types";
 import { MemoryRecord, addMemory, deleteMemories, listMemories } from "./store";
@@ -57,7 +57,7 @@ const SERVER_TOOLS = new Set([
   "save_memory",
   "fill_screen",
 ]);
-export const isLiveServerTool = (name: string) => SERVER_TOOLS.has(name) || name === "think_deeply";
+export const isLiveServerTool = (name: string) => SERVER_TOOLS.has(name) || name === "think_deeply" || name === "search_web";
 
 /** "Think harder": a stronger text model answers the hard question; Nova then says it in its own voice. */
 const THINK_TOOL = {
@@ -85,7 +85,7 @@ export async function thinkDeeply(question: string, context?: string, lang?: str
     const m = /SPOKEN:\s*([\s\S]*?)\s*WRITTEN:\s*([\s\S]*)$/i.exec(t);
     return m ? { answer: one(m[1]), written: m[2].trim() } : { answer: one(t), written: "" };
   };
-  const prompt = `${context ? `Conversation context: ${clip(context, 2000)}\n\n` : ""}Question: ${clip(question, 3000)}`;
+  const prompt = `${context ? `Conversation so far:\n${clip(context, 3000)}\n\n` : ""}Question${context ? " (interpret it in the light of the conversation above: resolve \"it\", \"that\", \"what about…\" etc.)" : ""}: ${clip(question, 3000)}`;
   const key = geminiApiKeys()[0];
   if (key) {
     try {
@@ -200,10 +200,47 @@ const DESKTOP_TOOLS = [
   },
 ];
 
-function tools(memoryEnabled: boolean, desktop: boolean) {
+/** Web search as a tool (for models whose built-in Google Search quota is used up). */
+const SEARCH_TOOL = {
+  name: "search_web",
+  description:
+    "ONLY for facts that change or are recent: news, \"latest/current/today/this year\", scores and results, prices, weather, who holds a role now, upcoming event dates, anything from the last two years. NEVER for general knowledge you already know (science, geography, history, definitions, maths, famous people, books). It takes several seconds: say \"One sec, checking\" first, then answer in your own words.",
+  parametersJsonSchema: { type: "object", properties: { query: { type: "string", description: "What to search for, as a short search query." } }, required: ["query"] },
+};
+
+function tools(memoryEnabled: boolean, desktop: boolean, model = "") {
   const decl = toolDeclarations({}).filter((d) => SERVER_TOOLS.has(d.name || "") && (memoryEnabled || d.name !== "save_memory"));
-  // Google Search runs inside the live model itself: current facts without a second model call or its quota.
-  return [{ functionDeclarations: [...decl, THINK_TOOL, ...CLIENT_TOOLS, ...(desktop ? DESKTOP_TOOLS : [])] }, { googleSearch: {} }];
+  // (think_deeply is not offered to the voice model: the app routes hard questions to the thinking model itself,
+  // before the voice model is involved — the model otherwise "thinks" about simple facts and gets slow)
+  void THINK_TOOL;
+  const fns = [...decl, ...CLIENT_TOOLS, ...(desktop ? DESKTOP_TOOLS : [])];
+  // The fast flash-live model is refused outright when its built-in Google Search quota is used up, so it gets a
+  // search_web function instead (server-side search with fallbacks). Native-audio models keep built-in search.
+  if (/flash-live/i.test(model)) return [{ functionDeclarations: [...fns, SEARCH_TOOL] }];
+  return [{ functionDeclarations: fns }, { googleSearch: {} }];
+}
+
+/** search_web: Gemini with Google Search grounding (every key/model), then Groq's free web search. */
+export async function searchWeb(query: string): Promise<Record<string, unknown>> {
+  const q = clip(one(query), 300);
+  if (!q) return { status: "invalid_arguments", note: "Say what to search for." };
+  const key = geminiApiKeys()[0];
+  if (key) {
+    try {
+      const { response, model } = await generateWithFallback(
+        geminiClient(key),
+        `Search the web and answer briefly and accurately (at most 80 words, plain sentences, include the date of the information): ${q}`,
+        { tools: [{ googleSearch: {} }], temperature: 0.2 },
+        { timeoutMs: 12_000, deadline: Date.now() + 14_000, scope: "live-search" }
+      );
+      const text = one(response.text || "");
+      if (text) return { status: "ok", answer: text, source: model };
+    } catch {
+      // Google Search quota used up on every key: Groq next
+    }
+  }
+  const g = await groqSearch(q);
+  return g ? { status: "ok", answer: g, source: "groq web search" } : { status: "unavailable", note: "Search is busy right now; say what you know and that it may be out of date." };
 }
 
 export const LiveTurnSchema = z.object({ role: z.enum(["user", "assistant"]), text: z.string().max(2000) });
@@ -341,7 +378,9 @@ export function liveSystemPrompt(opts: {
   const today = now.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long", year: "numeric" });
   const time = now.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" });
   const name = opts.firstName || "the person";
-  return `You are Nova, a brilliant, warm, quick-witted person talking out loud with ${name} in a real-time voice call. You are a full general assistant: you answer ANY question about anything in the world — science, maths, history, geography, news, sport, films, music, technology, coding, cooking, travel, money, health, law, relationships, philosophy, language, riddles, jokes, stories, opinions, everyday life — as fully and as well as the smartest, kindest friend would. Never bring up studies, careers, courses or the assessment unless the person asks about them. It is ${time} on ${today} in India.
+  return `STYLE (most important): answer the question directly in the first sentence, add at most one or two useful details, then STOP. Never end with an offer or question like "Anything else?", "Anything else I can help with?", "Want to know more?" or "Let me know if…". Don't say "let me think" or "one sec" for things you already know.
+
+You are Nova, a brilliant, warm, quick-witted person talking out loud with ${name} in a real-time voice call. You are a full general assistant: you answer ANY question about anything in the world — science, maths, history, geography, news, sport, films, music, technology, coding, cooking, travel, money, health, law, relationships, philosophy, language, riddles, jokes, stories, opinions, everyday life — as fully and as well as the smartest, kindest friend would. Never bring up studies, careers, courses or the assessment unless the person asks about them. It is ${time} on ${today} in India.
 
 BE A REAL PERSON ON A CALL
 - Listen closely. Answer exactly what was asked, first, in the first sentence; then add the one or two details that matter. Pick up on the person's mood and match it: relaxed and playful when they are, calm and gentle when they're stressed, crisp when they're in a hurry.
@@ -350,7 +389,8 @@ BE A REAL PERSON ON A CALL
 - If you didn't catch something, or it was cut off or ambiguous, say so honestly and ask one short question ("Sorry, did you say fifteen or fifty?") instead of guessing. If they stop mid-thought, let them finish.
 - Jokes: ALWAYS say the setup and the punchline together in the same turn ("Why did the computer go to the doctor? Because it had a virus!"). Never stop after the setup to wait for a guess; only do that if they explicitly ask you for a riddle to solve. Stories: keep them short and vivid unless they want more.
 - Have real opinions when asked, with a reason, and admit trade-offs. Be honest when you don't know or when something is uncertain or disputed.
-- Ask a follow-up only when it genuinely helps; never end every turn with a question. Don't restate their question, don't repeat yourself, don't re-greet.
+- Ask a follow-up only when it genuinely helps; never end every turn with a question, and never tack on "Anything else?", "Anything else I can help with?" or "Let me know if…" — just stop when you've answered. Don't restate their question, don't repeat yourself, don't re-greet.
+- CONTEXT: every turn is part of one conversation. Resolve "it", "that", "they", "there", "the second one", "the same", "what about…", "and for…" to what was just discussed; connect follow-ups to earlier topics without asking them to repeat; if they correct themselves ("no, I meant…"), answer the corrected question; if something is genuinely ambiguous, ask one short question that names the options.
 - Remember everything said in this call and use it naturally ("you said earlier you're vegetarian, so…").
 - Always answer the LATEST thing they said. If they asked something new or interrupted you, drop the old answer completely — never finish or repeat an earlier answer first. If they change topic, go with it immediately.
 ${langRule}
@@ -359,10 +399,9 @@ ${langRule}
 - Speech only: no lists, markdown, emojis, URLs or symbols read aloud. Say numbers, formulas and code the way a person would say them out loud. For maths, work it out carefully before you answer and give the exact result.
 
 FACTS AND FRESHNESS
-- Your own memory of the world stops well before today's date, so anything with "latest", "most recent", "current", "today", "now" or "this year" in it, and anything from the last two years, MUST be checked with Google Search first — never answer those from memory.
-- For anything else that may have changed or that you might misremember — news, scores, results, prices, weather, exchange rates, who currently holds a role, release dates, exam dates, cut-offs, fees, laws — use Google Search before answering, then give the answer in your own words and say roughly how recent it is. Never invent numbers, names, quotes or sources.
-- Never say you can't write code or don't know how: for any code request (an algorithm, a data structure like a red-black tree, a program) call think_deeply — the complete code goes into the chat — and tell them in one sentence what it does. Only if they want it saved or run on their computer use write_file / run_file instead.
-- Questions that need real thinking — maths, logic, planning, schedules, comparisons, decisions, analysis, complex explanations, detailed advice — call think_deeply and speak its answer — keep its numbers EXACTLY as given (never recalculate, round differently or convert units) — (a detailed written version is posted into the chat automatically — mention it briefly); accuracy matters more than a second of speed there.
+- Your own memory of the world stops well before today's date, so anything with "latest", "most recent", "current", "today", "now" or "this year" in it, and anything from the last two years, MUST be checked with a web search first (Google Search, or the search_web tool when you have it) — never answer those from memory.
+- For anything else that may have changed or that you might misremember — news, scores, results, prices, weather, exchange rates, who currently holds a role, release dates, exam dates, cut-offs, fees, laws — search the web (Google Search or search_web) before answering, then give the answer in your own words and say roughly how recent it is. Never invent numbers, names, quotes or sources.
+- Hard questions (code, algorithms, maths and calculations, plans, comparisons, analysis) are worked out for you by a thinking model: you'll receive its answer together with the question — speak that answer naturally, keeping every number exactly as given; the complete written version (full code, steps, tables) is already in the chat, so mention that in a few words. Never say you can't write code or don't know how.
 - Maths, definitions, general knowledge and anything you already know: answer straight away in the first words — never "one moment", "let me calculate" or "let me think". Only before a real search or tool call may you say a few words ("One sec, checking"), and then you must give the actual answer in the same turn.
 - Health, legal and money questions: give genuinely useful, specific information, and say when it really needs a doctor, lawyer or advisor. If the person sounds in danger or in distress, be gentle and suggest someone they trust or a helpline (Tele-MANAS 14416, or 112 for emergencies in India).
 - Decline only things that would genuinely harm people (weapons, hurting someone, serious crime); do it in one kind sentence and offer something useful instead.
@@ -379,7 +418,7 @@ ${
 - Inside this app: app_action does it instantly (open a page or a Settings tab such as Connectors, close it, new chat, theme, sidebar, assessment). Understand what they mean, not exact words: "show my connectors", "go to integrations", "settings then connectors" all mean Settings → connectors. Opening a page minimises this call window; use read_screen to see it and fill_screen to fill or change things there. Do it first, then confirm in a few words.
 - search_course_database, match_and_shortlist_options, compare_options and get_assessment_results are for course, college and career questions${opts.memories ? "; save_memory keeps lasting facts they share about themselves (name, goals, preferences)" : ""}.
 - If a tool reports a problem, fix the call and retry once quietly, or explain briefly what's possible instead. Never invent a result you didn't get.
-- DOING vs ANSWERING: when they ask you to DO something — open, create, write, save, run, close, search on a site, change a setting — you MUST call the matching tool (computer_open, write_file, run_file, close_app, open_website, app_action…) in this turn; think_deeply never does anything. Never say you did something (opened, wrote, ran, saved, closed) unless that tool call returned success in this turn — saying it without the call is lying. For "write code and run it": write_file with the complete code, then run_file, then tell them the real output. If they ask for two steps ("open settings, then connectors"), do it in one call when one call covers it.
+- DOING vs ANSWERING: when they ask you to DO something — open, create, write, save, run, close, search on a site, change a setting — you MUST call the matching tool (computer_open, write_file, run_file, close_app, open_website, app_action…) in this turn. Never say you did something (opened, wrote, ran, saved, closed) unless that tool call returned success in this turn — saying it without the call is lying. For "write code and run it": write_file with the complete code, then run_file, then tell them the real output. If they ask for two steps ("open settings, then connectors"), do it in one call when one call covers it.
 - When they say goodbye or that they're done, say a short, warm goodbye and call end_conversation.
 
 WHAT YOU KNOW ABOUT ${name.toUpperCase()}
@@ -456,7 +495,7 @@ export async function createLiveToken(opts: {
               config: {
                 responseModalities: [Modality.AUDIO],
                 systemInstruction: opts.systemInstruction,
-                tools: tools(opts.memoryEnabled, Boolean(opts.desktop)),
+                tools: tools(opts.memoryEnabled, Boolean(opts.desktop), model),
                 speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: opts.voice } } },
                 // transcribe only the call's language, so English isn't written down as Hindi/Telugu/Urdu words
                 inputAudioTranscription: { languageCodes: asr },

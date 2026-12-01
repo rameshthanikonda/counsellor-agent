@@ -1514,12 +1514,13 @@ export default function CareerCounsellorPage() {
   const getLiveScreen = useCallback(() => captureScreen(screenNameRef.current), []);
   const runLiveUiActions = useCallback((actions: UiAction[]) => runUiActionsRef.current(actions), []);
   // When a voice conversation ends, its transcript becomes part of this chat (like ChatGPT voice).
-  const addVoiceTranscriptRef = useRef<(turns: { role: "user" | "assistant"; text: string; at: number }[]) => void>(() => undefined);
+  const addVoiceTranscriptRef = useRef<(turns: { id: string; role: "user" | "assistant"; text: string; at: number }[]) => void>(() => undefined);
   useEffect(() => {
     addVoiceTranscriptRef.current = (turns) => {
+      const have = new Set(messagesRef.current.map((m) => m.id));
       const added: ChatMessage[] = turns
-        .filter((t) => t.text.trim())
-        .map((t, i) => ({ id: `voice-${t.at}-${i}`, role: t.role, content: t.text.trim(), timestamp: new Date(t.at).toISOString(), voice: true }));
+        .filter((t) => t.text.trim() && !have.has(`voice-${t.id}`))
+        .map((t) => ({ id: `voice-${t.id}`, role: t.role, content: t.text.trim(), timestamp: new Date(t.at).toISOString(), voice: true }));
       if (!added.length) return;
       const next = [...messagesRef.current, ...added];
       messagesRef.current = next;
@@ -1527,7 +1528,7 @@ export default function CareerCounsellorPage() {
       syncCurrentSession(next, sessionStateRef.current);
     };
   });
-  const addLiveTranscript = useCallback((turns: { role: "user" | "assistant"; text: string; at: number }[]) => addVoiceTranscriptRef.current(turns), []);
+  const addLiveTranscript = useCallback((turns: { id: string; role: "user" | "assistant"; text: string; at: number }[]) => addVoiceTranscriptRef.current(turns), []);
   // A detailed written answer from the voice conversation (plan, comparison, maths, code) shows up in the chat now.
   const addLiveWritten = useCallback((question: string, markdown: string) => {
     const msg: ChatMessage = {

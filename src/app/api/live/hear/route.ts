@@ -6,6 +6,14 @@ import { groqTranscribeFull } from "@/lib/server/groq";
 
 export const maxDuration = 20;
 
+const PROFANE = /\b(f+u+c+k\w*|sh[i1]t\w*|bitch\w*|bastard\w*|asshole\w*|dick\w*|cunt\w*|motherf\w*|wtf)\b/i;
+/** Remove sentences containing profanity (almost always invented from background noise, and never wanted on screen). */
+function cleanHeard(text: string): string {
+  const parts = text.split(/(?<=[.!?।])\s+/);
+  const kept = parts.filter((p) => !PROFANE.test(p));
+  return (kept.length ? kept : parts.map((p) => p.replace(PROFANE, "…"))).join(" ").trim();
+}
+
 /** 16 kHz mono 16-bit PCM → WAV */
 function wav(pcm: Uint8Array): Uint8Array {
   const h = Buffer.alloc(44);
@@ -40,7 +48,9 @@ export async function POST(req: NextRequest) {
   if (pcm.length < 6400 || pcm.length > 2_000_000) return NextResponse.json({ text: null }); // < 0.2 s or > 60 s
   const audio = wav(pcm);
   const t0 = Date.now();
-  const done = (body: Record<string, unknown>) => {
+  const done = (raw: Record<string, unknown>) => {
+    // background chatter can make a recogniser "hear" junk sentences: drop any sentence with profanity
+    const body: Record<string, unknown> = { ...raw, text: typeof raw.text === "string" ? cleanHeard(raw.text) : raw.text };
     // one line per heard turn (no content): helps diagnose real microphones
     console.log(`[hear] lang=${lang} engine=${body.engine} spoken=${body.spoken ?? "-"} chars=${String(body.text || "").length} ms=${Date.now() - t0} audio=${(pcm.length / 32000).toFixed(1)}s`);
     return NextResponse.json({ ...body, ms: Date.now() - t0 }, { headers: { "Cache-Control": "no-store" } });

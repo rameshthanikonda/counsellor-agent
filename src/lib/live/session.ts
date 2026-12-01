@@ -36,6 +36,8 @@ export interface LiveCallbacks {
   onLatency?: (ms: number) => void;
   /** a reply finished: what the person had said, and whether any tool was used for it */
   onTurnDone?: (userText: string, usedTools: boolean) => void;
+  /** Work out a hard question (maths, code, plans…) with the thinking model; resolves with the spoken answer. */
+  think?: (question: string) => Promise<string | null>;
   /** every live route is out of quota / unavailable: the app switches to the standard voice pipeline */
   onUnavailable?: () => void;
 }
@@ -43,7 +45,7 @@ export interface LiveCallbacks {
 /** Speech while Nova is talking must last this long to interrupt it; shorter = "hmm", "okay", "right", a cough. */
 const BARGE_MS = 850;
 
-const SILENCE_END_MS = 6 * 60_000; // nobody spoke for 6 minutes → end politely
+const SILENCE_END_MS = 10 * 60_000; // nobody spoke for 10 minutes → end politely
 const MAX_SESSION_MS = 90 * 60_000;
 const GOODBYE_USER = /\b(bye|goodbye|good night|see you|that'?s all|i'?m done|talk (to you )?later|end (the )?(call|conversation))\b/i;
 const GOODBYE_AI = /\b(bye|goodbye|take care|see you|good night|talk soon)\b/i;
@@ -101,6 +103,10 @@ function takePrefetched(key: string): Promise<TokenResult | null> | null {
   return p;
 }
 
+/** Questions worth working out with the thinking model first (code, maths, comparisons, plans, analysis). */
+const NEEDS_THINKING =
+  /\b(code|program|algorithm|implement|function|class|script|query|sql|regex|debug|calculate|compute|how much will|how much would|interest|compound|percent|percentage|emi|loan|compare|comparison|difference between|pros and cons|versus|vs\.?|which is better|plan|roadmap|schedule|timetable|step by step|in detail|analy[sz]e|analysis|prove|solve|equation|derivative|integral|probability|statistics|red[- ]black|binary tree|linked list|dijkstra|sort(ing)?)\b|\d+\s*[x×*/^]\s*\d+|\d{3,}.*\d{2,}/i;
+
 const uid = () => Math.random().toString(36).slice(2, 10);
 
 /** Every conversation that is still alive in this tab. Closing the call ends all of them, so no voice can
@@ -156,6 +162,7 @@ export class LiveConversation {
   private speechEndAt = 0;
   /** person started talking over Nova: their audio is held until it's clearly an interruption (not "hmm") */
   private bargePending = false;
+  private bargeGapTimer: ReturnType<typeof setTimeout> | null = null;
   private bargeBuf: string[] = [];
   /** the reply that was interrupted may still be streaming from the server: drop it until that turn ends */
   private cutoff = false;
@@ -163,6 +170,10 @@ export class LiveConversation {
   private generating = false;
   latencies: number[] = [];
   private onlineHandler = () => this.state === "reconnecting" && this.reconnect("network back");
+  /** back to the tab: if the connection died while it was hidden, restore it */
+  private visibleHandler = () => {
+    if (document.visibilityState === "visible" && !this.closing && this.startedAt && !this.socketOpen() && !this.connecting) this.reconnect("tab visible");
+  };
 
   constructor(
     private cb: LiveCallbacks,
@@ -283,12 +294,22 @@ export class LiveConversation {
     this.startedAt = Date.now();
     this.lastActivity = Date.now();
     window.addEventListener("online", this.onlineHandler);
+    document.addEventListener("visibilitychange", this.visibleHandler);
     void import("@google/genai");
     this.timers.push(
       setInterval(() => {
         if (this.closing) return;
         const idle = Date.now() - this.lastActivity;
         if (idle > SILENCE_END_MS) this.end("No one spoke for a while, so the conversation was ended.");
+        // watchdog: a question got no answer at all in 12 s (and no tool is running): reconnect and ask again
+        else if (this.awaitingSince && !this.pendingTools.size && Date.now() - this.awaitingSince > 12_000 && this.watchdogTries < 2) {
+          this.watchdogTries++;
+          this.awaitingSince = Date.now();
+          this.reasked = ""; // allow the re-ask on the fresh connection
+          this.handle = null;
+          console.warn("[live] no answer in 12 s: reconnecting and asking again");
+          this.reconnect("no answer");
+        }
         // nothing came back for a turn that looked finished (e.g. it was only noise): go back to listening
         else if (this.state === "processing" && !this.pendingTools.size && !this.player?.playing && idle > 9000) this.set("listening");
         else if (Date.now() - this.startedAt > MAX_SESSION_MS) this.end("The conversation reached its 90-minute limit.");
@@ -396,7 +417,13 @@ export class LiveConversation {
           const q = this.pendingQuestion;
           this.pendingQuestion = "";
           this.set("processing");
-          session.sendRealtimeInput({ text: q });
+          this.askModel(q);
+        } else if (this.lastAsked && !this.lastAskAnswered && !this.lastAskResent && Date.now() - this.lastAskedAt < 90_000) {
+          // the connection dropped before any answer arrived: send exactly the same request again (once)
+          const q = this.lastAsked;
+          this.set("processing");
+          this.askModel(q);
+          this.lastAskResent = true;
         } else if (last && last.role === "user" && !voiced && Date.now() - last.at < 60_000 && this.reasked !== last.id) {
           this.reasked = last.id; // once per question: never a loop
           this.set("processing");
@@ -512,9 +539,12 @@ export class LiveConversation {
     if (this.bargePending) {
       this.bargeBuf.push(b64);
       if (this.bargeBuf.length > 90) this.bargeBuf.shift();
-      if (performance.now() - this.speechStartAt < BARGE_MS) return; // not sure yet: Nova keeps talking (ducked)
+      // not sure yet (or in a gap between words): Nova keeps talking (ducked)
+      if (!this.userSpeaking || performance.now() - this.speechStartAt < BARGE_MS) return;
       // a real interruption: Nova stops at once and we start capturing what they say
       this.bargePending = false;
+      if (this.bargeGapTimer) clearTimeout(this.bargeGapTimer);
+      this.bargeGapTimer = null;
       this.stopSpeaking(true);
       this.openActivity(this.bargeBuf.splice(0));
       return;
@@ -652,29 +682,79 @@ export class LiveConversation {
       sure && spoken && (this.lang === "en" ? !spoken.startsWith("en") && (heard?.confidence ?? 0) < 0.85 : spoken.startsWith("en"));
     // a voice much quieter than theirs is someone/something else in the room (TV, other people)
     const level = heard?.level ?? 0;
-    // (only once their voice is known from a few turns, and only for something far quieter)
-    const background = this.acceptedTurns >= 3 && this.voiceLevel > 0 && level > 0 && level < this.voiceLevel * 0.3;
     // "mm-hmm", "okay", "right"… on their own are listening noises, not questions
     const backchannel = /^(m+-?h?m+|hmm+|uh-?huh|ok(ay)?|right|yeah|yes|yep|sure|i see|got it|alright|accha|haan|avunu)[.!?, ]*$/i.test(text);
-    if (foreign || unsure || otherLanguage || background || backchannel) {
+    const drop = (why: Record<string, unknown>) => {
       try {
-        if (localStorage.getItem("liveDebug") === "1") ((window as unknown as { __liveDropped: unknown[] }).__liveDropped ||= []).push({ text, foreign, unsure, otherLanguage, background, backchannel, level, voiceLevel: this.voiceLevel });
+        if (localStorage.getItem("liveDebug") === "1") ((window as unknown as { __liveDropped: unknown[] }).__liveDropped ||= []).push({ text, level, voiceLevel: this.voiceLevel, ...why });
       } catch {
         // storage blocked
       }
       if (turn) {
         turn.ignored = true;
-        this.userTurn = null;
+        if (this.userTurn === turn) this.userTurn = null;
         this.emitTurns();
       }
+      this.player?.setDucked(false);
       if (this.state === "processing" || this.state === "interrupted") this.set("listening");
+    };
+    if (foreign || unsure || otherLanguage || backchannel) return drop({ foreign, unsure, otherLanguage, backchannel });
+    // Unusually quiet compared with how they normally talk: could be them speaking softly, or a TV / other people.
+    // Volume can't tell those apart, so a fast language model judges whether it was said to Nova.
+    const quiet = this.acceptedTurns >= 1 && this.voiceLevel > 0 && level > 0 && level < this.voiceLevel * 0.55;
+    if (quiet) {
+      // answer straight away (no waiting), and check in parallel; if it was background, the reply is withdrawn —
+      // usually before a word of it is played
+      const accepted = this.acceptTurn(text, turn, 0); // a quiet turn doesn't lower what "their voice" means
+      const lastAi = [...this.turns].reverse().find((x) => x.role === "assistant" && !x.ignored && x.at < (accepted?.at ?? Date.now()))?.text || "";
+      void fetch("/api/live/addressed", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, last: lastAi.slice(-300) }) })
+        .then((r) => r.json())
+        .catch(() => ({ addressed: true }))
+        .then((j: { addressed?: boolean }) => {
+          if (this.closing || j.addressed !== false || !accepted || accepted.ignored) return;
+          accepted.ignored = true;
+          for (const x of this.turns) if (x.role === "assistant" && x.at >= accepted.at) x.ignored = true;
+          this.player?.flush();
+          this.cutoff = this.generating;
+          this.aiTurn = null;
+          this.lastAskAnswered = true; // nothing to re-send
+          this.acceptedTurns = Math.max(0, this.acceptedTurns - 1);
+          if (this.lastAccepted?.turn === accepted) this.lastAccepted = null;
+          this.emitTurns();
+          try {
+            if (localStorage.getItem("liveDebug") === "1") ((window as unknown as { __liveDropped: unknown[] }).__liveDropped ||= []).push({ text, background: true, withdrawn: true });
+          } catch {
+            // storage blocked
+          }
+          if (this.state !== "listening") this.set("listening");
+        });
       return;
     }
+    this.acceptTurn(text, turn, level);
+  }
+
+  /** remembered so a late continuation ("… for gold?") can be joined to the question it finishes */
+  private lastAccepted: { turn: LiveTurn; text: string; at: number } | null = null;
+
+  private acceptTurn(heardText: string, turn: LiveTurn | null, level: number): LiveTurn {
+    let text = heardText;
+    if (this.player?.playing) this.stopSpeaking(true); // they said something real over Nova: it stops and listens
     if (level > 0) this.voiceLevel = this.voiceLevel ? this.voiceLevel * 0.7 + level * 0.3 : level;
     this.acceptedTurns++;
-    const t = turn || { id: uid(), role: "user" as const, text: "", at: this.turnStartedAt };
+    let t = turn || { id: uid(), role: "user" as const, text: "", at: this.turnStartedAt };
     if (!turn) this.turns.push(t);
+    // A pause cut the question in two ("What is the chemical symbol" … "for gold?"): join them and ask the whole
+    // question (it replaces the answer to the first half).
+    const prev = this.lastAccepted;
+    const continuation = /^(for|of|in|on|to|and|or|with|from|about|but|than|that|which|who|whose|where|when|because|so|then|at|by|into|like|as)\b/i;
+    if (prev && Date.now() - prev.at < 8000 && continuation.test(text) && !prev.turn.ignored) {
+      text = `${prev.text.replace(/[.?!।]+$/, "")} ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+      t.ignored = true;
+      t = prev.turn;
+      this.stopSpeaking(false);
+    }
     t.text = " " + text;
+    this.lastAccepted = { turn: t, text, at: Date.now() };
     this.userTurn = null;
     this.aiTurn = null;
     this.heardThisTurn = true;
@@ -682,11 +762,59 @@ export class LiveConversation {
     this.lastActivity = Date.now();
     this.emitTurns();
     this.set("processing");
-    this.askModel(text);
+    // a short follow-up right after a worked-out answer ("and what about after 20 years?") is worked out too
+    const followUp = Date.now() - this.lastThinkingAt < 120_000 && /^(and\b|what about|what if|how about|instead|then\b|for \d|with \d|same\b|if it|if i|now\b)/i.test(text.trim());
+    if (this.cb.think && (NEEDS_THINKING.test(text) || followUp)) void this.askWithThinking(text);
+    else this.askModel(text);
+    return t;
+  }
+
+  /**
+   * Hard questions are worked out BEFORE the voice model is involved: it says a short filler at once, the thinking
+   * model (Gemini text → Groq) computes the answer, then the voice model just says that answer. No tool round-trip
+   * with the voice model (that round-trip is where Google's live service most often drops the connection).
+   */
+  private lastThinkingAt = 0;
+  private async askWithThinking(text: string) {
+    this.lastThinkingAt = Date.now();
+    const gen = this.generation;
+    this.askModel(`${text}\n\n(Say only a very short, natural filler such as "Let me think that through." — nothing else, and do not call any tool; the full answer follows in a moment.)`);
+    let answer: string | null = null;
+    try {
+      answer = await Promise.race([this.cb.think!(text), new Promise<null>((r) => setTimeout(() => r(null), 40_000))]);
+    } catch {
+      answer = null;
+    }
+    if (this.closing || gen !== this.generation) {
+      if (answer) this.pendingQuestion = `${text}\n\n(Answer already worked out — say it naturally, keeping every number exactly: ${answer})`;
+      return;
+    }
+    // wait for the filler to finish so the answer isn't cut into it
+    for (let i = 0; i < 40 && (this.player?.playing || this.generating); i++) await new Promise((r) => setTimeout(r, 150));
+    if (this.closing) return;
+    this.askModel(
+      answer
+        ? `(Your thinking already worked out the answer to "${text.slice(0, 300)}". Now say it naturally, keeping every number exactly as given; if there is a written version, it is already in the chat — mention that in a few words: ${answer})`
+        : `${text}\n\n(Answer this carefully yourself now.)`
+    );
   }
 
   /** Send the person's words to the voice model; a new turn interrupts whatever it was still saying. */
+  /** when the last question was sent (0 = answered); the watchdog re-asks if nothing comes back */
+  private awaitingSince = 0;
+  private watchdogTries = 0;
+  /** the last thing sent to the voice model and whether any answer to it has arrived (re-sent after a drop) */
+  private lastAsked = "";
+  private lastAskedAt = 0;
+  private lastAskAnswered = true;
+  private lastAskResent = false;
   private askModel(text: string) {
+    this.awaitingSince = Date.now();
+    this.watchdogTries = 0;
+    this.lastAsked = text;
+    this.lastAskedAt = Date.now();
+    this.lastAskAnswered = false;
+    this.lastAskResent = false;
     if (!this.socketOpen() || !this.ready) {
       this.pendingQuestion = text; // sent as soon as the connection is back
       return;
@@ -758,6 +886,12 @@ export class LiveConversation {
         this.hearSeq++; // the transcription of the pause is out of date now
         return;
       }
+      if (this.bargePending && this.bargeGapTimer) {
+        // talking over Nova with small gaps between words ("for … gold"): it all counts as one stretch of speech
+        clearTimeout(this.bargeGapTimer);
+        this.bargeGapTimer = null;
+        return;
+      }
       this.speechEndAt = 0;
       this.speechStartAt = performance.now();
       // Nova is busy (speaking, streaming, running a tool, or about to answer): duck its voice and hold their
@@ -772,11 +906,29 @@ export class LiveConversation {
         this.openActivity();
       }
     } else if (this.bargePending) {
-      // only a short acknowledgement: Nova carries on at full volume
-      this.bargePending = false;
-      this.bargeBuf = [];
-      if (this.duckTimer) clearTimeout(this.duckTimer);
-      this.player?.setDucked(false);
+      // they stopped: if they don't carry on within ~0.6 s it was only a short acknowledgement ("mm-hmm", a cough)
+      // and Nova carries on at full volume
+      if (this.bargeGapTimer) clearTimeout(this.bargeGapTimer);
+      this.bargeGapTimer = setTimeout(() => {
+        this.bargeGapTimer = null;
+        if (!this.bargePending || this.userSpeaking) return;
+        this.bargePending = false;
+        const buf = this.bargeBuf.splice(0);
+        if (buf.length < 34) {
+          // too short to be words (a click, breath): Nova carries on at full volume
+          if (this.duckTimer) clearTimeout(this.duckTimer);
+          this.player?.setDucked(false);
+          return;
+        }
+        // short speech over Nova: judge by WHAT was said, not how long — "mm-hmm" / "okay" are ignored (Nova
+        // carries on), real words ("for gold?", "no", "stop") interrupt and are answered
+        if (this.duckTimer) clearTimeout(this.duckTimer);
+        this.player?.setDucked(true);
+        this.openActivity(buf);
+        this.pausedAt = performance.now();
+        this.hearSeq++;
+        this.hear(this.hearSeq);
+      }, 500);
     } else if (this.activityOpen) {
       // a pause: find out what they've said so far, then decide whether the turn is over
       this.pausedAt = performance.now();
@@ -790,6 +942,10 @@ export class LiveConversation {
     if (m.goAway) {
       // the server is about to close this connection: move to a fresh one now, keeping the context
       setTimeout(() => this.reconnect("goAway"), 50);
+    }
+    if (m.toolCall?.functionCalls?.length || m.serverContent?.modelTurn || m.serverContent?.outputTranscription) {
+      this.awaitingSince = 0; // it's answering
+      if (!this.cutoff) this.lastAskAnswered = true;
     }
     if (m.toolCall?.functionCalls?.length) void this.handleTools(m.toolCall.functionCalls);
     if (m.toolCallCancellation?.ids) m.toolCallCancellation.ids.forEach((id) => this.pendingTools.delete(id));
@@ -1075,6 +1231,7 @@ export class LiveConversation {
     if (this.endpointTimer) clearTimeout(this.endpointTimer);
     this.held = [];
     window.removeEventListener("online", this.onlineHandler);
+    document.removeEventListener("visibilitychange", this.visibleHandler);
     const sess = this.session;
     this.session = null;
     try {

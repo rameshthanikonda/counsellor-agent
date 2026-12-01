@@ -33,7 +33,7 @@ export interface LiveAgentProps {
   /** A detailed written answer (plans, comparisons, maths, code) posted to the chat right away. */
   onWritten?: (question: string, markdown: string) => void;
   /** The conversation's transcript, handed to the chat when the conversation ends. */
-  onTranscript?: (turns: { role: "user" | "assistant"; text: string; at: number }[]) => void;
+  onTranscript?: (turns: { id: string; role: "user" | "assistant"; text: string; at: number }[]) => void;
 }
 
 const STATE_LABEL: Record<LiveState, string> = {
@@ -465,6 +465,21 @@ export default function LiveAgent(props: LiveAgentProps) {
       sessionIdRef.current = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const initial = seed || [];
       setTurns(initial);
+      // every finished exchange goes into the chat right away (not only when the conversation ends), so nothing
+      // is lost if the tab closes, the page reloads or the connection drops
+      const savedToChat = new Set<string>(initial.map((t) => t.id));
+      const saveToChat = (includeOpen: boolean) => {
+        const c = convRef.current;
+        if (!c || !onTranscript) return;
+        const list = c.turns.slice(initial.length).filter((t) => !t.ignored && !savedToChat.has(t.id));
+        const ready = includeOpen ? list : list.slice(0, Math.max(0, list.length));
+        const out = ready
+          .map((t) => ({ id: t.id, role: t.role, text: cleanForLang(t.text, lang).trim(), at: t.at }))
+          .filter((t) => t.text);
+        if (!out.length) return;
+        out.forEach((t) => savedToChat.add(t.id));
+        onTranscript(out);
+      };
       const conv = new LiveConversation(
         {
           onState: (s) => {
@@ -497,7 +512,25 @@ export default function LiveAgent(props: LiveAgentProps) {
             setUserSpeaking(s);
           },
           onError: (m) => setError(m),
+          think: async (question) => {
+            // the conversation so far, so follow-ups ("and for 20 years?", "compare it with Java") are understood
+            const recent = (convRef.current?.turns || [])
+              .filter((t) => !t.ignored && t.text.trim())
+              .slice(-12, -1)
+              .map((t) => `${t.role === "user" ? "Person" : "Nova"}: ${cleanForLang(t.text, lang).trim().slice(0, 400)}`)
+              .join("\n");
+            const r = await fetch("/api/live/tool", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ name: "think_deeply", args: { question, context: recent, lang } }),
+            });
+            const j = (await r.json().catch(() => ({}))) as { result?: { status?: string; answer?: string; written?: string } };
+            if (debugOn()) ((window as unknown as { __liveTools: unknown[] }).__liveTools ||= []).push({ name: "think_deeply(pre)", args: { question }, result: { status: j.result?.status } });
+            if (j.result?.written) onWritten?.(question.slice(0, 300), j.result.written);
+            return j.result?.status === "ok" && j.result.answer ? j.result.answer : null;
+          },
           onTurnDone: (userText, usedTools) => {
+            saveToChat(true);
             // Safety net: the speech model sometimes *says* it opened or closed something without calling the
             // action. A clear app command that got no action is carried out here.
             if (usedTools || !/\b(open|show|go to|goto|take me|switch|close|start|bring up|pull up|turn on|turn off)\b|खोल|తెరువ/i.test(userText)) return;
@@ -526,14 +559,7 @@ export default function LiveAgent(props: LiveAgentProps) {
           onEnded: (reason) => {
             const c = convRef.current;
             if (c) persist(c.turns, c.durationMs);
-            if (c && onTranscript)
-              onTranscript(
-                c.turns
-                  .slice(initial.length)
-                  .filter((t) => !t.ignored)
-                  .map((t) => ({ role: t.role, text: cleanForLang(t.text, lang).trim(), at: t.at }))
-                  .filter((t) => t.text)
-              );
+            saveToChat(true);
             if (reason !== "ended" && reason !== "restart" && reason !== "goodbye" && reason !== "closed") setEndNote(reason);
           },
         },
@@ -545,7 +571,7 @@ export default function LiveAgent(props: LiveAgentProps) {
       await conv.start();
       conv.setVolume(volume);
     },
-    [getScreenName, getSessionState, lang, memoryEnabled, onClassicVoice, onTranscript, onUiActions, persist, runTool, sensitivity, voice, volume]
+    [getScreenName, getSessionState, lang, memoryEnabled, onClassicVoice, onTranscript, onUiActions, onWritten, persist, runTool, sensitivity, voice, volume]
   );
 
   const end = useCallback(() => {
