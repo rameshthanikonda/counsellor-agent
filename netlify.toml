@@ -1,0 +1,8 @@
+# Build settings (command, publish dir) stay as configured in the Netlify UI.
+
+[build.environment]
+  # These variables hold plain configuration, not credentials: the storage backend name and
+  # Gemini model names. Their values appear throughout the source and docs (e.g. "supabase",
+  # "gemini-3.5-flash"), so Netlify's secrets scanner flagged them and failed every build.
+  # Real secrets (API keys, AUTH_SECRET, service-role keys) are still scanned.
+  SECRETS_SCAN_OMIT_KEYS = "DATA_BACKEND,GEMINI_MODEL,GEMINI_FALLBACK_MODELS"
