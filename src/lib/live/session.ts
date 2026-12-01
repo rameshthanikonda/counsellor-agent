@@ -41,7 +41,7 @@ export interface LiveCallbacks {
 }
 
 /** Speech while Nova is talking must last this long to interrupt it; shorter = "hmm", "okay", "right", a cough. */
-const BARGE_MS = 600;
+const BARGE_MS = 850;
 
 const SILENCE_END_MS = 6 * 60_000; // nobody spoke for 6 minutes → end politely
 const MAX_SESSION_MS = 90 * 60_000;
@@ -519,7 +519,16 @@ export class LiveConversation {
       this.openActivity(this.bargeBuf.splice(0));
       return;
     }
-    if (this.activityOpen && this.turnPcm.length < 1880) this.turnPcm.push(b64); // ≤ 60 s per turn
+    if (this.activityOpen && this.turnPcm.length < 1880) {
+      this.turnPcm.push(b64); // ≤ 60 s per turn
+      // no pause for 6 s (a fan or hum can keep the detector "on"): check what was said anyway
+      if (this.userSpeaking && performance.now() - this.lastHearAt > 6000 && this.turnPcm.length > 60) {
+        this.lastHearAt = performance.now();
+        this.pausedAt = performance.now();
+        this.hearSeq++;
+        this.hear(this.hearSeq, true);
+      }
+    }
   }
 
   /* ---------- turn-taking ---------- */
@@ -537,6 +546,7 @@ export class LiveConversation {
   private lastHeard: { seq: number; text: string; confidence: number; spoken?: string; spokenConfidence?: number; level?: number } | null = null;
   /** how loud this person usually is when talking to Nova (learned from their accepted turns) */
   private voiceLevel = 0;
+  private acceptedTurns = 0;
 
   /** Loudness of the speech in the current turn (the louder half of its voiced frames). */
   private turnLevel(): number {
@@ -562,6 +572,7 @@ export class LiveConversation {
     this.turnPcm = (lead && lead.length ? lead : this.recent.slice(-26)).slice();
     this.lastHeard = null;
     this.hearSeq++;
+    this.lastHearAt = performance.now();
   }
 
   private pcmBytes(chunks: string[]): Uint8Array {
@@ -576,7 +587,9 @@ export class LiveConversation {
   }
 
   /** What did they say so far? (Deepgram, Whisper fallback) — called at every pause. */
-  private hear(seq: number) {
+  private lastHearAt = 0;
+  private hear(seq: number, forced = false) {
+    this.lastHearAt = performance.now();
     const audio = this.pcmBytes(this.turnPcm);
     const gen = this.generation;
     void fetch(`/api/live/hear?lang=${this.lang}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: audio as BodyInit })
@@ -601,13 +614,14 @@ export class LiveConversation {
           this.userTurn.text = " " + text;
           this.emitTurns();
         }
-        if (this.userSpeaking) return; // they're talking again: wait for the next pause
+        // they're talking again: wait for the next pause (unless the detector never pauses and the sentence is done)
+        if (this.userSpeaking && !(forced && /[.?!।]$/.test(text))) return;
         const sinceStop = performance.now() - this.pausedAt;
         const wait = Math.max(0, this.endpointWait(text) - sinceStop);
         if (this.endpointTimer) clearTimeout(this.endpointTimer);
         this.endpointTimer = setTimeout(() => {
           this.endpointTimer = null;
-          if (!this.userSpeaking && seq === this.hearSeq) this.finishTurn();
+          if ((!this.userSpeaking || forced) && seq === this.hearSeq) this.finishTurn();
         }, wait);
       })
       .catch(() => {
@@ -638,10 +652,13 @@ export class LiveConversation {
       sure && spoken && (this.lang === "en" ? !spoken.startsWith("en") && (heard?.confidence ?? 0) < 0.85 : spoken.startsWith("en"));
     // a voice much quieter than theirs is someone/something else in the room (TV, other people)
     const level = heard?.level ?? 0;
-    const background = this.voiceLevel > 0 && level > 0 && level < this.voiceLevel * 0.45;
-    if (foreign || unsure || otherLanguage || background) {
+    // (only once their voice is known from a few turns, and only for something far quieter)
+    const background = this.acceptedTurns >= 3 && this.voiceLevel > 0 && level > 0 && level < this.voiceLevel * 0.3;
+    // "mm-hmm", "okay", "right"… on their own are listening noises, not questions
+    const backchannel = /^(m+-?h?m+|hmm+|uh-?huh|ok(ay)?|right|yeah|yes|yep|sure|i see|got it|alright|accha|haan|avunu)[.!?, ]*$/i.test(text);
+    if (foreign || unsure || otherLanguage || background || backchannel) {
       try {
-        if (localStorage.getItem("liveDebug") === "1") ((window as unknown as { __liveDropped: unknown[] }).__liveDropped ||= []).push({ text, foreign, unsure, otherLanguage, background, level, voiceLevel: this.voiceLevel });
+        if (localStorage.getItem("liveDebug") === "1") ((window as unknown as { __liveDropped: unknown[] }).__liveDropped ||= []).push({ text, foreign, unsure, otherLanguage, background, backchannel, level, voiceLevel: this.voiceLevel });
       } catch {
         // storage blocked
       }
@@ -654,6 +671,7 @@ export class LiveConversation {
       return;
     }
     if (level > 0) this.voiceLevel = this.voiceLevel ? this.voiceLevel * 0.7 + level * 0.3 : level;
+    this.acceptedTurns++;
     const t = turn || { id: uid(), role: "user" as const, text: "", at: this.turnStartedAt };
     if (!turn) this.turns.push(t);
     t.text = " " + text;
@@ -689,10 +707,10 @@ export class LiveConversation {
     const text = (heard ?? this.userTurn?.text ?? "").trim().toLowerCase();
     if (!text) return 300;
     if (/(\b(the|a|an|of|to|and|or|but|in|on|at|for|with|is|are|was|were|be|what's|whats|what|which|who|how|my|your|um+|uh+|er+|like|so|because|if|when|that|about|from|than|then|tell me|i want|i need|can you|could you)|,)$/.test(text)) return 1600;
-    if (/[.?!।]$/.test(text)) return 200; // Deepgram punctuates: a full stop or "?" means they finished
+    if (/[.?!।]$/.test(text)) return text.split(/\s+/).length <= 4 ? 700 : 350; // punctuated; very short ones may still continue
     // Hindi/Telugu transcripts often come without punctuation: give them a little longer
     const extra = this.lang === "en" ? 0 : 300;
-    return (text.split(/\s+/).length <= 2 ? 1300 : 450) + extra; // one or two words without a full stop: probably not done
+    return (text.split(/\s+/).length <= 2 ? 1300 : 750) + extra; // no full stop: probably not done yet
   }
 
   private closeActivity() {

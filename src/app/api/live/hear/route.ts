@@ -40,33 +40,35 @@ export async function POST(req: NextRequest) {
   if (pcm.length < 6400 || pcm.length > 2_000_000) return NextResponse.json({ text: null }); // < 0.2 s or > 60 s
   const audio = wav(pcm);
   const t0 = Date.now();
-  // English: Groq Whisper is ~4x faster from here and also says which language it heard (one call)
+  const done = (body: Record<string, unknown>) => {
+    // one line per heard turn (no content): helps diagnose real microphones
+    console.log(`[hear] lang=${lang} engine=${body.engine} spoken=${body.spoken ?? "-"} chars=${String(body.text || "").length} ms=${Date.now() - t0} audio=${(pcm.length / 32000).toFixed(1)}s`);
+    return NextResponse.json({ ...body, ms: Date.now() - t0 }, { headers: { "Cache-Control": "no-store" } });
+  };
+  // English: Groq Whisper (fast, also says which language it heard).
+  // Indian-accented English is often labelled "Hindi" by the detector, so that is never treated as another
+  // language: the turn is transcribed again as English. Only clearly different languages (Telugu, Tamil…) count.
   if (lang === "en") {
     const w = await groqTranscribeFull(audio);
     if (w?.text) {
-      const english = /^en/i.test(w.language || "english");
-      const text = w.text.replace(/^(thank you|thanks for watching)[.!]?\s*$/i, "").trim(); // Whisper's stock phrase on near-silence
-      return NextResponse.json(
-        { text, confidence: english ? 0.92 : 0.5, spoken: w.language || "english", spokenConfidence: 0.9, engine: "whisper", ms: Date.now() - t0 },
-        { headers: { "Cache-Control": "no-store" } }
-      );
+      const heard = (w.language || "english").toLowerCase();
+      const strip = (t: string) => t.replace(/^(thank you|thanks for watching)[.!]?\s*$/i, "").trim(); // Whisper's stock phrase on near-silence
+      if (/^en/.test(heard)) return done({ text: strip(w.text), confidence: 0.92, spoken: "english", spokenConfidence: 0.9, engine: "whisper" });
+      if (/hindi|urdu|^hi|^ur/.test(heard)) {
+        const e = await groqTranscribeFull(audio, "en");
+        return done({ text: strip(e?.text || w.text), confidence: 0.9, spoken: "english", spokenConfidence: 0.5, engine: "whisper-en" });
+      }
+      return done({ text: strip(w.text), confidence: 0.5, spoken: heard, spokenConfidence: 0.9, engine: "whisper" });
     }
   }
   // Hindi / Telugu: Whisper large-v3 in that language (complete sentences; Deepgram's Telugu model drops words),
   // with a second, language-detecting Whisper call in parallel for the strict language check
   if (lang !== "en") {
     const [main, det] = await Promise.all([groqTranscribeFull(audio, lang, "whisper-large-v3"), groqTranscribeFull(audio)]);
-    if (main?.text)
-      return NextResponse.json(
-        { text: main.text, confidence: 0.9, spoken: det?.language, spokenConfidence: det?.language ? 0.85 : 0, engine: "whisper", ms: Date.now() - t0 },
-        { headers: { "Cache-Control": "no-store" } }
-      );
+    if (main?.text) return done({ text: main.text, confidence: 0.9, spoken: det?.language, spokenConfidence: det?.language ? 0.85 : 0, engine: "whisper" });
   }
   const dg = await deepgramTranscribe(audio, lang);
-  if (dg) return NextResponse.json({ ...dg, engine: "deepgram", ms: Date.now() - t0 }, { headers: { "Cache-Control": "no-store" } });
+  if (dg) return done({ ...dg, engine: "deepgram" });
   const w = await groqTranscribeFull(audio, lang === "en" ? "en" : lang);
-  return NextResponse.json(
-    { text: w?.text ?? null, confidence: w?.text ? 0.8 : 0, engine: w?.text ? "whisper" : null, ms: Date.now() - t0 },
-    { headers: { "Cache-Control": "no-store" } }
-  );
+  return done({ text: w?.text ?? null, confidence: w?.text ? 0.8 : 0, engine: w?.text ? "whisper" : null });
 }
