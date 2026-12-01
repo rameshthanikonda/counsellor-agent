@@ -89,7 +89,7 @@ export async function POST(req: NextRequest) {
     const a = body.args || {};
     // the speech model names the argument loosely (question, query, prompt, description…): take whatever it sent
     const q = String(a.question || a.query || a.prompt || a.description || a.problem || a.task || Object.values(a).filter((v) => typeof v === "string").join("\n") || "");
-    const result = await thinkDeeply(q, a.context ? String(a.context) : undefined, typeof a.lang === "string" ? a.lang : undefined);
+    const result = await thinkDeeply(q, a.context ? String(a.context) : undefined, typeof a.lang === "string" ? a.lang : undefined, a.detail === true);
     return NextResponse.json({ result });
   }
   const state = cleanState(body.sessionState);

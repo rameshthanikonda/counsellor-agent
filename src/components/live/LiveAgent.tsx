@@ -512,7 +512,7 @@ export default function LiveAgent(props: LiveAgentProps) {
             setUserSpeaking(s);
           },
           onError: (m) => setError(m),
-          think: async (question) => {
+          think: async (question, detail) => {
             // the conversation so far, so follow-ups ("and for 20 years?", "compare it with Java") are understood
             const recent = (convRef.current?.turns || [])
               .filter((t) => !t.ignored && t.text.trim())
@@ -522,12 +522,13 @@ export default function LiveAgent(props: LiveAgentProps) {
             const r = await fetch("/api/live/tool", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ name: "think_deeply", args: { question, context: recent, lang } }),
+              body: JSON.stringify({ name: "think_deeply", args: { question, context: recent, lang, detail } }),
             });
             const j = (await r.json().catch(() => ({}))) as { result?: { status?: string; answer?: string; written?: string } };
             if (debugOn()) ((window as unknown as { __liveTools: unknown[] }).__liveTools ||= []).push({ name: "think_deeply(pre)", args: { question }, result: { status: j.result?.status } });
-            if (j.result?.written) onWritten?.(question.slice(0, 300), j.result.written);
-            return j.result?.status === "ok" && j.result.answer ? j.result.answer : null;
+            const written = Boolean(j.result?.written && j.result.written.trim().length > 40);
+            if (written) onWritten?.(question.slice(0, 300), j.result!.written!);
+            return j.result?.status === "ok" && j.result.answer ? { answer: j.result.answer, written } : null;
           },
           onTurnDone: (userText, usedTools) => {
             saveToChat(true);

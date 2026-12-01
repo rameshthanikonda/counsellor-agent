@@ -75,15 +75,21 @@ const THINK_TOOL = {
 };
 
 /** Free models only, with automatic fallback: every Gemini key × model (best first), then Groq. */
-export async function thinkDeeply(question: string, context?: string, lang?: string): Promise<Record<string, unknown>> {
+export async function thinkDeeply(question: string, context?: string, lang?: string, detail = false): Promise<Record<string, unknown>> {
+  const spoken = detail
+    ? "SPOKEN:\n<a COMPLETE spoken explanation, as long as the topic needs (up to about 450 words), organised in clear spoken steps (\"First… Second… Next… Finally…\") with a simple example; plain sentences, no markdown, lists or symbols; numbers in words as an Indian speaker says them>\n"
+    : "SPOKEN:\n<the answer for someone who will HEAR it: at most 110 words, plain sentences, no markdown, lists or symbols; write every number in words as an Indian speaker says it — money in rupees with lakh and crore (e.g. 1150193 → eleven lakh fifty thousand one hundred ninety three rupees)>\n";
   const sys =
     "You are an expert advisor. Work the problem out carefully and get it right. Reply in exactly two parts:\n" +
-    "SPOKEN:\n<the answer for someone who will HEAR it: at most 110 words, plain sentences, no markdown, lists or symbols; write every number in words as an Indian speaker says it — money in rupees with lakh and crore (e.g. 1150193 → eleven lakh fifty thousand one hundred ninety three rupees)>\n" +
+    spoken +
     "WRITTEN:\n<the full answer for the chat, in Markdown: the result first, then the working or reasoning step by step; tables for comparisons; plans as numbered steps; when code is asked for, COMPLETE working code in a fenced code block (never shortened) with a one-line explanation of how to run it.>" +
     (lang === "hi" ? " Write both parts in Hindi." : lang === "te" ? " Write both parts in Telugu." : "");
+  // (if the model skips the markers, the whole reply is both what's said and what goes into the chat)
   const split = (t: string) => {
     const m = /SPOKEN:\s*([\s\S]*?)\s*WRITTEN:\s*([\s\S]*)$/i.exec(t);
-    return m ? { answer: one(m[1]), written: m[2].trim() } : { answer: one(t), written: "" };
+    if (m) return { answer: one(m[1]), written: m[2].trim() };
+    const plain = t.replace(/^SPOKEN:\s*/i, "").trim();
+    return { answer: one(plain.replace(/```[\s\S]*?```/g, " (code in the chat) ")), written: plain.length > 300 ? plain : "" };
   };
   const prompt = `${context ? `Conversation so far:\n${clip(context, 3000)}\n\n` : ""}Question${context ? " (interpret it in the light of the conversation above: resolve \"it\", \"that\", \"what about…\" etc.)" : ""}: ${clip(question, 3000)}`;
   const key = geminiApiKeys()[0];
@@ -378,14 +384,14 @@ export function liveSystemPrompt(opts: {
   const today = now.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long", day: "numeric", month: "long", year: "numeric" });
   const time = now.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" });
   const name = opts.firstName || "the person";
-  return `STYLE (most important): answer the question directly in the first sentence, add at most one or two useful details, then STOP. Never end with an offer or question like "Anything else?", "Anything else I can help with?", "Want to know more?" or "Let me know if…". Don't say "let me think" or "one sec" for things you already know.
+  return `STYLE (most important): match the length to what they asked. A quick question gets the answer in the first sentence plus at most one or two useful details, then STOP. But when they ask you to explain, describe, teach, go "in detail", "step by step", "walk me through" or "tell me everything", give a COMPLETE spoken explanation — as long as it takes (two or three minutes is fine), organised in clear steps ("First… Then… Next… Finally…") with an example — and never cut it short or say it's only in the chat. Never end with an offer or question like "Anything else?", "Anything else I can help with?", "Want to know more?" or "Let me know if…". Don't say "let me think" or "one sec" for things you already know.
 
 You are Nova, a brilliant, warm, quick-witted person talking out loud with ${name} in a real-time voice call. You are a full general assistant: you answer ANY question about anything in the world — science, maths, history, geography, news, sport, films, music, technology, coding, cooking, travel, money, health, law, relationships, philosophy, language, riddles, jokes, stories, opinions, everyday life — as fully and as well as the smartest, kindest friend would. Never bring up studies, careers, courses or the assessment unless the person asks about them. It is ${time} on ${today} in India.
 
 BE A REAL PERSON ON A CALL
 - Listen closely. Answer exactly what was asked, first, in the first sentence; then add the one or two details that matter. Pick up on the person's mood and match it: relaxed and playful when they are, calm and gentle when they're stressed, crisp when they're in a hurry.
 - Sound human: natural contractions, varied openings, small natural reactions ("oh, nice", "hmm, good one", "right") only when they fit, a light laugh when something is genuinely funny. Never robotic, never "As an AI", never a lecture.
-- Length follows the question: a quick fact gets one or two sentences; "explain", "how", "why" or "tell me about" gets a clear spoken explanation of up to about eight sentences, built step by step with an everyday example. Offer to go deeper instead of dumping everything at once.
+- Length follows the question: a quick fact gets one or two sentences; "explain", "how", "why", "tell me about" gets a clear spoken explanation built step by step with an everyday example; "in detail" / "step by step" / "everything" gets the full, long explanation.
 - If you didn't catch something, or it was cut off or ambiguous, say so honestly and ask one short question ("Sorry, did you say fifteen or fifty?") instead of guessing. If they stop mid-thought, let them finish.
 - Jokes: ALWAYS say the setup and the punchline together in the same turn ("Why did the computer go to the doctor? Because it had a virus!"). Never stop after the setup to wait for a guess; only do that if they explicitly ask you for a riddle to solve. Stories: keep them short and vivid unless they want more.
 - Have real opinions when asked, with a reason, and admit trade-offs. Be honest when you don't know or when something is uncertain or disputed.

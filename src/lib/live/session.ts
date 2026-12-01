@@ -37,7 +37,7 @@ export interface LiveCallbacks {
   /** a reply finished: what the person had said, and whether any tool was used for it */
   onTurnDone?: (userText: string, usedTools: boolean) => void;
   /** Work out a hard question (maths, code, plans…) with the thinking model; resolves with the spoken answer. */
-  think?: (question: string) => Promise<string | null>;
+  think?: (question: string, detail: boolean) => Promise<{ answer: string; written: boolean } | null>;
   /** every live route is out of quota / unavailable: the app switches to the standard voice pipeline */
   onUnavailable?: () => void;
 }
@@ -106,6 +106,9 @@ function takePrefetched(key: string): Promise<TokenResult | null> | null {
 /** Questions worth working out with the thinking model first (code, maths, comparisons, plans, analysis). */
 const NEEDS_THINKING =
   /\b(code|program|algorithm|implement|function|class|script|query|sql|regex|debug|calculate|compute|how much will|how much would|interest|compound|percent|percentage|emi|loan|compare|comparison|difference between|pros and cons|versus|vs\.?|which is better|plan|roadmap|schedule|timetable|step by step|in detail|analy[sz]e|analysis|prove|solve|equation|derivative|integral|probability|statistics|red[- ]black|binary tree|linked list|dijkstra|sort(ing)?)\b|\d+\s*[x×*/^]\s*\d+|\d{3,}.*\d{2,}/i;
+
+/** They want a long, complete explanation (spoken in full, not deferred to the chat). */
+const WANTS_DETAIL = /\b(in detail|detailed|step by step|step-by-step|elaborate|tell me everything|everything about|walk me through|in depth|in-depth|deep dive|thoroughly|full explanation|fully explain|explain fully|long explanation|teach me)\b/i;
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -764,7 +767,7 @@ export class LiveConversation {
     this.set("processing");
     // a short follow-up right after a worked-out answer ("and what about after 20 years?") is worked out too
     const followUp = Date.now() - this.lastThinkingAt < 120_000 && /^(and\b|what about|what if|how about|instead|then\b|for \d|with \d|same\b|if it|if i|now\b)/i.test(text.trim());
-    if (this.cb.think && (NEEDS_THINKING.test(text) || followUp)) void this.askWithThinking(text);
+    if (this.cb.think && (NEEDS_THINKING.test(text) || WANTS_DETAIL.test(text) || followUp)) void this.askWithThinking(text);
     else this.askModel(text);
     return t;
   }
@@ -779,24 +782,25 @@ export class LiveConversation {
     this.lastThinkingAt = Date.now();
     const gen = this.generation;
     this.askModel(`${text}\n\n(Say only a very short, natural filler such as "Let me think that through." — nothing else, and do not call any tool; the full answer follows in a moment.)`);
-    let answer: string | null = null;
+    const detail = WANTS_DETAIL.test(text);
+    let result: { answer: string; written: boolean } | null = null;
     try {
-      answer = await Promise.race([this.cb.think!(text), new Promise<null>((r) => setTimeout(() => r(null), 40_000))]);
+      result = await Promise.race([this.cb.think!(text, detail), new Promise<null>((r) => setTimeout(() => r(null), 45_000))]);
     } catch {
-      answer = null;
+      result = null;
     }
+    const answer = result?.answer || null;
+    const inChat = Boolean(result?.written);
+    const sayIt = (a: string) =>
+      `(Your thinking already worked out the answer to "${text.slice(0, 300)}". Now say ${detail ? "ALL of it — the complete explanation, every step, without shortening" : "it naturally"}, keeping every number exactly as given.${inChat ? " A written version is in the chat — mention that in a few words." : " Don't mention the chat."} Answer: ${a})`;
     if (this.closing || gen !== this.generation) {
-      if (answer) this.pendingQuestion = `${text}\n\n(Answer already worked out — say it naturally, keeping every number exactly: ${answer})`;
+      if (answer) this.pendingQuestion = sayIt(answer);
       return;
     }
     // wait for the filler to finish so the answer isn't cut into it
     for (let i = 0; i < 40 && (this.player?.playing || this.generating); i++) await new Promise((r) => setTimeout(r, 150));
     if (this.closing) return;
-    this.askModel(
-      answer
-        ? `(Your thinking already worked out the answer to "${text.slice(0, 300)}". Now say it naturally, keeping every number exactly as given; if there is a written version, it is already in the chat — mention that in a few words: ${answer})`
-        : `${text}\n\n(Answer this carefully yourself now.)`
-    );
+    this.askModel(answer ? sayIt(answer) : `${text}\n\n(Answer this carefully and completely yourself now${detail ? ", step by step, in full" : ""}.)`);
   }
 
   /** Send the person's words to the voice model; a new turn interrupts whatever it was still saying. */
