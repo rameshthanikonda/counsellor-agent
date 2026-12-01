@@ -8,7 +8,7 @@ import { executeTool, newArtifacts, ToolContext } from "@/lib/server/agent/tools
 import { isLiveServerTool, thinkDeeply } from "@/lib/server/live";
 import { geminiApiKey, geminiClient } from "@/lib/server/llm";
 
-export const maxDuration = 40;
+export const maxDuration = 60;
 
 const ScreenSchema = z
   .object({

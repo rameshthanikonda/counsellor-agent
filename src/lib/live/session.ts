@@ -101,9 +101,6 @@ function takePrefetched(key: string): Promise<TokenResult | null> | null {
   return p;
 }
 
-let silentChunk = "";
-/** 512 samples of silence (base64 PCM16), the same size as a microphone chunk */
-const SILENT_CHUNK = () => (silentChunk ||= btoa(String.fromCharCode(...new Uint8Array(1024))));
 const uid = () => Math.random().toString(36).slice(2, 10);
 
 /** Every conversation that is still alive in this tab. Closing the call ends all of them, so no voice can
@@ -379,19 +376,9 @@ export class LiveConversation {
       this.model = model;
       this.retry = 0;
       this.ready = true;
-      this.activityOpen = false;
       this.bargePending = false;
-      // replay what the learner said while we were reconnecting (only the last few seconds matter)
-      const backlog = this.pendingAudio.splice(0);
-      // only replay if they actually spoke while the connection was down (the mic also captures silence)
-      const voiced = this.greeted && backlog.length > 0 && this.spokeWhileDown;
       this.spokeWhileDown = false;
-      if (voiced) {
-        // what they said during the blip becomes one turn on the new connection
-        this.activityOpen = true;
-        for (const b of backlog) this.rawSend(b);
-        if (!this.userSpeaking) this.closeActivity();
-      }
+      const voiced = false;
       this.cb.onConn("connected", model);
       this.cb.onError(null);
       if (!this.greeted) {
@@ -404,7 +391,13 @@ export class LiveConversation {
       } else {
         // the connection dropped before the last question was answered: ask it again on the new connection
         const last = [...this.turns].reverse().find((t) => !t.ignored && t.text.trim());
-        if (last && last.role === "user" && !voiced && Date.now() - last.at < 60_000 && this.reasked !== last.id) {
+        if (this.pendingQuestion) {
+          // they finished a question while the connection was down: ask it now
+          const q = this.pendingQuestion;
+          this.pendingQuestion = "";
+          this.set("processing");
+          session.sendRealtimeInput({ text: q });
+        } else if (last && last.role === "user" && !voiced && Date.now() - last.at < 60_000 && this.reasked !== last.id) {
           this.reasked = last.id; // once per question: never a loop
           this.set("processing");
           const results = this.lastToolResults && this.lastToolResults.at >= last.at ? this.lastToolResults.items : null;
@@ -412,7 +405,7 @@ export class LiveConversation {
           const text = results
             ? `${last.text.trim()}\n\n(The connection dropped after your tools had already finished. Their results — use them, don't call the tools again: ${JSON.stringify(results).slice(0, 3000)}. Now answer them directly and naturally.)`
             : last.text.trim();
-          session.sendClientContent({ turns: [{ role: "user", parts: [{ text }] }], turnComplete: true });
+          session.sendRealtimeInput({ text });
         } else if (!this.player?.playing) this.set("listening");
       }
     } catch (e) {
@@ -503,76 +496,56 @@ export class LiveConversation {
     return Boolean(this.session) && (!ws || ws.readyState === 1);
   }
 
-  /** Microphone audio captured while (re)connecting: replayed once the new connection is ready, so words said
-   *  during a network blip aren't lost. ~6 s max. */
-  private pendingAudio: string[] = [];
 
+  /**
+   * LISTENING (the person's side). The microphone is never streamed to the voice model. Instead:
+   *   Silero VAD (browser) decides when they speak and pause  →  each pause, the turn's audio goes to our server,
+   *   which asks Deepgram Nova-3 (Groq Whisper as fallback) what was said  →  if the words sound finished, the
+   *   confirmed text is sent to Gemini Live as the person's turn (it thinks, speaks and acts); if they trail off
+   *   ("what is the…"), we wait a little longer for the rest.
+   * So the model always answers exactly what was said, the transcript is accurate, and noise never becomes a turn.
+   */
   private sendAudio(b64: string) {
     if (this.closing) return;
-    if (!this.socketOpen() || !this.ready) {
-      if (this.state === "reconnecting" || this.state === "connecting" || this.connecting) {
-        this.pendingAudio.push(b64);
-        if (this.pendingAudio.length > 190) this.pendingAudio.shift();
-      }
-      return;
-    }
     this.recent.push(b64);
     if (this.recent.length > 30) this.recent.shift();
     if (this.bargePending) {
       this.bargeBuf.push(b64);
-      if (this.bargeBuf.length > 60) this.bargeBuf.shift();
+      if (this.bargeBuf.length > 90) this.bargeBuf.shift();
       if (performance.now() - this.speechStartAt < BARGE_MS) return; // not sure yet: Nova keeps talking (ducked)
-      // a real interruption: Nova stops at once, and the server hears everything they said
+      // a real interruption: Nova stops at once and we start capturing what they say
       this.bargePending = false;
       this.stopSpeaking(true);
       this.openActivity(this.bargeBuf.splice(0));
       return;
     }
-    // while a pause is being judged (thinking pause vs end of turn) nothing is sent, so the server can't end
-    // the turn early; if they carry on, the server just hears continuous speech
-    if (this.activityOpen && this.endpointTimer) {
-      this.pauseBuf.push(b64);
-      if (this.pauseBuf.length > 60) this.pauseBuf.shift();
-      return;
-    }
-    if (this.activityOpen) this.rawSend(b64);
+    if (this.activityOpen && this.turnPcm.length < 1880) this.turnPcm.push(b64); // ≤ 60 s per turn
   }
-  /** audio captured while a pause is being judged; if they carry on, its last part (their first syllable) is sent */
-  private pauseBuf: string[] = [];
 
-  /* ---------- turn-taking (done here, not on the server) ---------- */
-  /** the person's turn is being streamed to the server */
+  /* ---------- turn-taking ---------- */
+  /** the person's turn is being captured */
   private activityOpen = false;
   private endpointTimer: ReturnType<typeof setTimeout> | null = null;
-  /** the last ~320 ms of microphone audio, so the first syllable of a turn is never lost */
+  /** the last ~1 s of microphone audio, so the first syllable of a turn is never lost */
   private recent: string[] = [];
-
-  private openActivity(lead?: string[]) {
-    if (this.activityOpen || !this.socketOpen() || !this.ready) return;
-    this.activityOpen = true;
-    this.turnPcm = [];
-    this.turnStartedAt = Date.now();
-    for (const c of lead && lead.length ? lead : this.recent.splice(0)) this.rawSend(c);
-  }
-
-  /** ~640 ms of silence at once: the server's detector closes the turn immediately */
-  private silenceBurst() {
-    const zero = SILENT_CHUNK();
-    this.bursting = true;
-    for (let i = 0; i < 20; i++) this.rawSend(zero);
-    this.bursting = false;
-  }
-  private bursting = false;
-  /** the person's audio for the current turn (sent again to Whisper for a sharper transcript) */
+  /** the person's audio for the current turn */
   private turnPcm: string[] = [];
   private turnStartedAt = 0;
+  /** bumps whenever the turn changes (new speech, finalised, cancelled): stale transcriptions are ignored */
+  private hearSeq = 0;
+  private pausedAt = 0;
+  private lastHeard: { seq: number; text: string; confidence: number } | null = null;
 
-  /**
-   * Second opinion on what they said: Groq Whisper (free) transcribes the turn's audio; its text replaces the
-   * speech model's quick transcript in the transcript, chat and memory. The conversation never waits for it.
-   */
-  private transcribeTurn(chunks: string[], startedAt: number) {
-    if (chunks.length < 20) return; // under ~0.6 s
+  private openActivity(lead?: string[]) {
+    if (this.activityOpen) return;
+    this.activityOpen = true;
+    this.turnStartedAt = Date.now();
+    this.turnPcm = (lead && lead.length ? lead : this.recent.slice(-26)).slice();
+    this.lastHeard = null;
+    this.hearSeq++;
+  }
+
+  private pcmBytes(chunks: string[]): Uint8Array {
     const parts = chunks.map((c) => Uint8Array.from(atob(c), (ch) => ch.charCodeAt(0)));
     const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
     let o = 0;
@@ -580,82 +553,119 @@ export class LiveConversation {
       all.set(p, o);
       o += p.length;
     }
-    let bin = "";
-    for (let i = 0; i < all.length; i += 0x8000) bin += String.fromCharCode(...all.subarray(i, i + 0x8000));
-    const gen = this.generation;
-    // English mode, a real utterance (> 1.2 s): Whisper also checks which language was spoken before Nova answers
-    const check = this.lang === "en" && chunks.length > 38;
-    if (check) {
-      this.gateOpen = false;
-      if (this.gateTimer) clearTimeout(this.gateTimer);
-      this.gateTimer = setTimeout(() => this.openGate(), 900);
-    }
-    void fetch("/api/live/transcribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pcm: btoa(bin), lang: this.lang, detect: check }) })
-      .then((r) => r.json())
-      .then((j: { text?: string | null; language?: string | null }) => {
-        if (check && gen === this.generation) {
-          const heardOther = j.language && !/^en/i.test(j.language) && j.text && foreignShare(j.text, "en") >= 0.5;
-          if (heardOther) {
-            this.rejectTurn(startedAt);
-            return;
-          }
-          this.openGate();
-        }
-        // Whisper sometimes invents "Thank you." on silence: drop such stock phrases at the edges
-        const text = (j.text || "")
-          .replace(/\s+/g, " ")
-          .replace(/^(thank you|thanks for watching|you)[.!]?\s+/i, "")
-          .replace(/\s+(thank you|thanks for watching)[.!]?$/i, "")
-          .trim();
-        if (!text || this.closing || gen !== this.generation) return;
-        const apply = () => {
-          const turn = [...this.turns].reverse().find((t) => t.role === "user" && !t.ignored && t.at >= startedAt - 1500);
-          if (!turn) return false;
-          if (foreignShare(text, this.lang) >= 0.5) return true; // Whisper heard another language: keep the original
-          // only a fuller transcript replaces the quick one (never a fragment of it)
-          const words = (x: string) => x.trim().split(/\s+/).filter(Boolean).length;
-          if (words(text) < Math.max(2, words(turn.text) * 0.8)) return true;
-          turn.text = " " + text;
-          turn.refined = true;
-          this.emitTurns();
-          return true;
-        };
-        if (!apply()) setTimeout(apply, 1500);
-      })
-      .catch(() => undefined);
+    return all;
   }
 
-  private closeActivity() {
+  /** What did they say so far? (Deepgram, Whisper fallback) — called at every pause. */
+  private hear(seq: number) {
+    const audio = this.pcmBytes(this.turnPcm);
+    const gen = this.generation;
+    void fetch(`/api/live/hear?lang=${this.lang}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: audio as BodyInit })
+      .then((r) => r.json())
+      .then((j: { text?: string | null; confidence?: number; engine?: string | null; ms?: number }) => {
+        if (this.closing || gen !== this.generation || seq !== this.hearSeq || !this.activityOpen) return;
+        let text = (j.text || "").replace(/\s+/g, " ").trim();
+        if (this.lang === "te")
+          text = text.replace(/[ಀ-೿]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x80)).replace(/[ऀ-ॿ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x300));
+        this.lastHeard = { seq, text, confidence: Number(j.confidence || 0) };
+        try {
+          if (localStorage.getItem("liveDebug") === "1") ((window as unknown as { __liveHear: unknown[] }).__liveHear ||= []).push({ text, conf: j.confidence, engine: j.engine, ms: j.ms });
+        } catch {
+          // storage blocked
+        }
+        // show what we heard so far, live
+        if (text) {
+          if (!this.userTurn) {
+            this.userTurn = { id: uid(), role: "user", text: "", at: this.turnStartedAt };
+            this.turns.push(this.userTurn);
+          }
+          this.userTurn.text = " " + text;
+          this.emitTurns();
+        }
+        if (this.userSpeaking) return; // they're talking again: wait for the next pause
+        const sinceStop = performance.now() - this.pausedAt;
+        const wait = Math.max(0, this.endpointWait(text) - sinceStop);
+        if (this.endpointTimer) clearTimeout(this.endpointTimer);
+        this.endpointTimer = setTimeout(() => {
+          this.endpointTimer = null;
+          if (!this.userSpeaking && seq === this.hearSeq) this.finishTurn();
+        }, wait);
+      })
+      .catch(() => {
+        if (seq === this.hearSeq && !this.userSpeaking) this.finishTurn();
+      });
+  }
+
+  /** The turn is over: hand the confirmed words to the voice model (or drop them if they're noise / another language). */
+  private finishTurn() {
     if (this.endpointTimer) clearTimeout(this.endpointTimer);
     this.endpointTimer = null;
-    this.pauseBuf = [];
     if (!this.activityOpen) return;
-    this.silenceBurst();
     this.activityOpen = false;
-    this.transcribeTurn(this.turnPcm.splice(0), this.turnStartedAt);
-    this.speechEndAt = performance.now();
-    if (this.state === "listening" || this.state === "interrupted") this.set("processing");
+    this.hearSeq++;
+    const heard = this.lastHeard;
+    this.turnPcm = [];
+    const text = (heard?.text || "").trim();
+    const turn = this.userTurn;
+    const letters = text.replace(/[^\p{L}]/gu, "").length;
+    const foreign = letters >= 3 && foreignShare(text, this.lang) >= (this.lang === "en" ? 0.5 : 0.8);
+    // Deepgram is very sure about real speech in the chosen language; noise, mumbles and other languages score low
+    const unsure = !text || letters < 2 || (heard?.confidence ?? 0) < (this.lang === "en" ? 0.5 : 0.35);
+    if (foreign || unsure) {
+      if (turn) {
+        turn.ignored = true;
+        this.userTurn = null;
+        this.emitTurns();
+      }
+      if (this.state === "processing" || this.state === "interrupted") this.set("listening");
+      return;
+    }
+    const t = turn || { id: uid(), role: "user" as const, text: "", at: this.turnStartedAt };
+    if (!turn) this.turns.push(t);
+    t.text = " " + text;
+    this.userTurn = null;
+    this.aiTurn = null;
+    this.heardThisTurn = true;
+    this.speechEndAt = this.pausedAt; // latency counts from when they stopped talking
+    this.lastActivity = Date.now();
+    this.emitTurns();
+    this.set("processing");
+    this.askModel(text);
   }
+
+  /** Send the person's words to the voice model; a new turn interrupts whatever it was still saying. */
+  private askModel(text: string) {
+    if (!this.socketOpen() || !this.ready) {
+      this.pendingQuestion = text; // sent as soon as the connection is back
+      return;
+    }
+    try {
+      this.session?.sendRealtimeInput({ text });
+    } catch {
+      this.pendingQuestion = text;
+    }
+  }
+  private pendingQuestion = "";
 
   /**
    * How long to wait after they stop before answering: short when the sentence sounds finished, longer when it
    * trails off ("what is the…", "and", "um") — a thinking pause, not the end of the turn.
    */
-  private endpointWait(): number {
-    const text = (this.userTurn?.text || "").trim().toLowerCase();
-    if (!text) return 900; // their words haven't been transcribed yet
-    if (/(\b(the|a|an|of|to|and|or|but|in|on|at|for|with|is|are|was|were|be|what's|whats|what|which|who|how|my|your|um+|uh+|er+|like|so|because|if|when|that|about|from|than|then|tell me|i want|i need|can you|could you)|,)$/.test(text)) return 1500;
-    if (/[.?!]$/.test(text)) return 450;
-    return text.split(/\s+/).length <= 2 ? 900 : 650;
+  private endpointWait(heard?: string): number {
+    const text = (heard ?? this.userTurn?.text ?? "").trim().toLowerCase();
+    if (!text) return 300;
+    if (/(\b(the|a|an|of|to|and|or|but|in|on|at|for|with|is|are|was|were|be|what's|whats|what|which|who|how|my|your|um+|uh+|er+|like|so|because|if|when|that|about|from|than|then|tell me|i want|i need|can you|could you)|,)$/.test(text)) return 1600;
+    if (/[.?!]$/.test(text)) return 350;
+    return text.split(/\s+/).length <= 2 ? 800 : 600;
   }
 
-  private rawSend(b64: string) {
-    if (this.activityOpen && !this.bursting && this.turnPcm.length < 940) this.turnPcm.push(b64); // ≤ 30 s per turn
-    try {
-      this.session?.sendRealtimeInput({ audio: { data: b64, mimeType: "audio/pcm;rate=16000" } });
-    } catch {
-      // socket closing; the reconnect path takes over
-    }
+  private closeActivity() {
+    // muted / reset: drop the half-captured turn
+    if (this.endpointTimer) clearTimeout(this.endpointTimer);
+    this.endpointTimer = null;
+    this.activityOpen = false;
+    this.hearSeq++;
+    this.turnPcm = [];
   }
 
   /** Stop Nova's current reply right now: silence, keep only what was actually heard in the transcript. */
@@ -684,25 +694,23 @@ export class LiveConversation {
     this.cb.onUserSpeaking?.(speaking);
     if (speaking) {
       this.lastActivity = Date.now();
-      if (!this.ready) this.spokeWhileDown = true;
       const replyPending = this.state === "processing" && this.speechEndAt > 0;
-      this.speechEndAt = 0;
       if (this.endpointTimer) {
-        // they carried on after a pause: same turn — the server hears it as continuous speech
+        // they carried on after a pause: same turn
         clearTimeout(this.endpointTimer);
         this.endpointTimer = null;
-        for (const c of this.pauseBuf.slice(-24)) this.rawSend(c);
       }
-      this.pauseBuf = [];
-      if (this.activityOpen) return;
+      if (this.activityOpen) {
+        this.hearSeq++; // the transcription of the pause is out of date now
+        return;
+      }
+      this.speechEndAt = 0;
       this.speechStartAt = performance.now();
-      // They talk over Nova: lower its voice at once, and hold their audio until it's clearly an interruption
-      // (a "hmm" or "okay" shouldn't stop it).
-      // Nova is busy with a reply (speaking, streaming, running a tool, or about to answer): a short sound is a
-      // backchannel, only real speech interrupts
+      // Nova is busy (speaking, streaming, running a tool, or about to answer): duck its voice and hold their
+      // audio until it's clearly an interruption — a "hmm", "okay" or cough shouldn't stop it
       if (this.player?.playing || this.generating || this.pendingTools.size > 0 || replyPending) {
         this.bargePending = true;
-        this.bargeBuf = this.recent.slice(-26); // include the ~0.8 s before the VAD was sure: their first words
+        this.bargeBuf = this.recent.slice(-26);
         this.player?.setDucked(true);
         if (this.duckTimer) clearTimeout(this.duckTimer);
         this.duckTimer = setTimeout(() => this.player?.setDucked(false), 1500);
@@ -710,17 +718,16 @@ export class LiveConversation {
         this.openActivity();
       }
     } else if (this.bargePending) {
-      // it was only a short acknowledgement: Nova carries on at full volume, the server never hears it
+      // only a short acknowledgement: Nova carries on at full volume
       this.bargePending = false;
       this.bargeBuf = [];
       if (this.duckTimer) clearTimeout(this.duckTimer);
       this.player?.setDucked(false);
     } else if (this.activityOpen) {
-      if (this.endpointTimer) clearTimeout(this.endpointTimer);
-      this.endpointTimer = setTimeout(() => {
-        this.endpointTimer = null;
-        if (!this.userSpeaking) this.closeActivity();
-      }, this.endpointWait());
+      // a pause: find out what they've said so far, then decide whether the turn is over
+      this.pausedAt = performance.now();
+      this.hearSeq++;
+      this.hear(this.hearSeq);
     }
   }
 
@@ -750,7 +757,8 @@ export class LiveConversation {
       if (this.interruptTimer) clearTimeout(this.interruptTimer);
       this.interruptTimer = setTimeout(() => this.state === "interrupted" && this.set("listening"), 900);
     }
-    const heard = sc.inputTranscription?.text;
+    // (the person's words come from Deepgram now; the model's own input transcription isn't used)
+    const heard = "" as string;
     if (heard) {
       this.lastActivity = Date.now();
       if (!this.userTurn) {
@@ -871,7 +879,7 @@ export class LiveConversation {
           response = await Promise.race([
             this.cb.runTool(c.name || "", c.args || {}),
             new Promise<Record<string, unknown>>((r) =>
-              setTimeout(() => r({ status: "timeout", note: "That took too long; tell them briefly and offer another way." }), /^run_/.test(c.name || "") ? 150_000 : 45_000)
+              setTimeout(() => r({ status: "timeout", note: "That took too long; tell them briefly and offer another way." }), /^run_/.test(c.name || "") ? 150_000 : c.name === "think_deeply" ? 60_000 : 45_000)
             ),
           ]);
         } catch {

@@ -63,7 +63,7 @@ export const isLiveServerTool = (name: string) => SERVER_TOOLS.has(name) || name
 const THINK_TOOL = {
   name: "think_deeply",
   description:
-    "ANSWERS only (never actions): get a carefully reasoned answer from a stronger thinking model for questions that need real thinking: maths beyond mental arithmetic, logic puzzles, explaining or reviewing code, plans, schedules and roadmaps, comparisons and decisions with trade-offs, analysis, step-by-step explanations of complex topics, tricky or detailed facts, advice that depends on many details. Not for greetings, small talk or one-line facts. Say a few words first (\"Let me think that through\"), then speak the answer it returns naturally and briefly in your own words.",
+    "ANSWERS only (never actions): get a carefully reasoned answer from a stronger thinking model for questions that need real thinking: maths beyond mental arithmetic, logic puzzles, WRITING code (any language or algorithm, e.g. a red-black tree) or explaining/reviewing code, plans, schedules and roadmaps, comparisons and decisions with trade-offs, analysis, step-by-step explanations of complex topics, tricky or detailed facts, advice that depends on many details. Not for greetings, small talk or one-line facts. Say a few words first (\"Let me think that through\"), then speak the answer it returns naturally and briefly in your own words.",
   parametersJsonSchema: {
     type: "object",
     properties: {
@@ -79,7 +79,7 @@ export async function thinkDeeply(question: string, context?: string, lang?: str
   const sys =
     "You are an expert advisor. Work the problem out carefully and get it right. Reply in exactly two parts:\n" +
     "SPOKEN:\n<the answer for someone who will HEAR it: at most 110 words, plain sentences, no markdown, lists or symbols; write every number in words as an Indian speaker says it — money in rupees with lakh and crore (e.g. 1150193 → eleven lakh fifty thousand one hundred ninety three rupees)>\n" +
-    "WRITTEN:\n<the full answer for the chat, in Markdown: the result first, then the working or reasoning step by step; tables for comparisons; plans as numbered steps; complete code blocks when code is involved. At most 350 words.>" +
+    "WRITTEN:\n<the full answer for the chat, in Markdown: the result first, then the working or reasoning step by step; tables for comparisons; plans as numbered steps; when code is asked for, COMPLETE working code in a fenced code block (never shortened) with a one-line explanation of how to run it.>" +
     (lang === "hi" ? " Write both parts in Hindi." : lang === "te" ? " Write both parts in Telugu." : "");
   const split = (t: string) => {
     const m = /SPOKEN:\s*([\s\S]*?)\s*WRITTEN:\s*([\s\S]*)$/i.exec(t);
@@ -93,7 +93,7 @@ export async function thinkDeeply(question: string, context?: string, lang?: str
         geminiClient(key),
         prompt,
         { systemInstruction: sys, temperature: 0.3, thinkingConfig: { thinkingBudget: 2048 } },
-        { timeoutMs: 22_000, deadline: Date.now() + 26_000, scope: "live-think" }
+        { timeoutMs: 35_000, deadline: Date.now() + 40_000, scope: "live-think" }
       );
       const text = (response.text || "").trim();
       if (text) return { status: "ok", ...split(text), model };
@@ -101,7 +101,7 @@ export async function thinkDeeply(question: string, context?: string, lang?: str
       // every Gemini key/model is busy or out of quota: Groq next
     }
   }
-  const g = await groqAnswer(sys, [{ role: "user", content: prompt }], { maxTokens: 1100, timeoutMs: 20_000 });
+  const g = await groqAnswer(sys, [{ role: "user", content: prompt }], { maxTokens: 4000, timeoutMs: 30_000 });
   if (g) return { status: "ok", ...split(g.text), model: g.model };
   return { status: "unavailable", note: "The thinking models are busy right now; answer as well as you can yourself." };
 }
@@ -361,6 +361,7 @@ ${langRule}
 FACTS AND FRESHNESS
 - Your own memory of the world stops well before today's date, so anything with "latest", "most recent", "current", "today", "now" or "this year" in it, and anything from the last two years, MUST be checked with Google Search first — never answer those from memory.
 - For anything else that may have changed or that you might misremember — news, scores, results, prices, weather, exchange rates, who currently holds a role, release dates, exam dates, cut-offs, fees, laws — use Google Search before answering, then give the answer in your own words and say roughly how recent it is. Never invent numbers, names, quotes or sources.
+- Never say you can't write code or don't know how: for any code request (an algorithm, a data structure like a red-black tree, a program) call think_deeply — the complete code goes into the chat — and tell them in one sentence what it does. Only if they want it saved or run on their computer use write_file / run_file instead.
 - Questions that need real thinking — maths, logic, planning, schedules, comparisons, decisions, analysis, complex explanations, detailed advice — call think_deeply and speak its answer — keep its numbers EXACTLY as given (never recalculate, round differently or convert units) — (a detailed written version is posted into the chat automatically — mention it briefly); accuracy matters more than a second of speed there.
 - Maths, definitions, general knowledge and anything you already know: answer straight away in the first words — never "one moment", "let me calculate" or "let me think". Only before a real search or tool call may you say a few words ("One sec, checking"), and then you must give the actual answer in the same turn.
 - Health, legal and money questions: give genuinely useful, specific information, and say when it really needs a doctor, lawyer or advisor. If the person sounds in danger or in distress, be gentle and suggest someone they trust or a helpline (Tele-MANAS 14416, or 112 for emergencies in India).
@@ -405,7 +406,8 @@ ${opts.context ? `\nTHIS CONVERSATION SO FAR (it was reconnected)\n${opts.contex
  */
 function modelTuning(model: string): Record<string, unknown> {
   // proactiveAudio lets the model stay silent for speech that isn't addressed to it (TV, other people, noise)
-  if (/native-audio/i.test(model)) return { enableAffectiveDialog: true, proactivity: { proactiveAudio: true }, thinkingConfig: { thinkingBudget: 0 } };
+  // (the person's words arrive as confirmed text, so the model must always answer them: no proactive silence)
+  if (/native-audio/i.test(model)) return { enableAffectiveDialog: true, thinkingConfig: { thinkingBudget: 0 } };
   return {};
 }
 
