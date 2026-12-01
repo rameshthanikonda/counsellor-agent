@@ -100,14 +100,14 @@ export async function groqTranscribe(wav: Uint8Array, language?: string): Promis
 }
 
 /** Like groqTranscribe; with no `language` Whisper also reports which language it heard. */
-export async function groqTranscribeFull(wav: Uint8Array, language?: string): Promise<{ text: string; language?: string } | null> {
+export async function groqTranscribeFull(wav: Uint8Array, language?: string, model?: string): Promise<{ text: string; language?: string } | null> {
   const { key } = readEnv();
   if (!key || sttCool.until > Date.now()) return null;
-  for (const model of ["whisper-large-v3-turbo", "whisper-large-v3"]) {
+  for (const m of model ? [model, "whisper-large-v3-turbo"] : ["whisper-large-v3-turbo", "whisper-large-v3"]) {
     try {
       const form = new FormData();
       form.append("file", new Blob([wav as BlobPart], { type: "audio/wav" }), "turn.wav");
-      form.append("model", model);
+      form.append("model", m);
       form.append("response_format", language ? "json" : "verbose_json");
       form.append("temperature", "0");
       if (language) form.append("language", language);

@@ -841,13 +841,14 @@ export default function LiveAgent(props: LiveAgentProps) {
             <button
               type="button"
               className="relative lv-portrait shrink-0 cursor-default"
+              data-gender={gender}
               onClick={() => talking && convRef.current?.interrupt()}
               aria-label={talking ? "Interrupt" : "Nova"}
               title={talking ? "Tap to interrupt" : undefined}
               data-testid="live-interrupt"
-              style={{ width: "min(46vh, 80vw, 400px)", height: "min(46vh, 80vw, 400px)" }}
+              style={{ width: "min(50vh, 84vw, 440px)", height: "min(50vh, 84vw, 440px)" }}
             >
-              <div className="absolute inset-0 rounded-full overflow-hidden lv-portrait-inner">
+              <div className="absolute inset-0 rounded-[28px] overflow-hidden lv-portrait-inner">
                 <Presenter drive={drive} gender={gender} className="absolute inset-0" onFail={onRealFail} />
               </div>
             </button>

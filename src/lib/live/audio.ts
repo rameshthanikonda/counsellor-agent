@@ -140,7 +140,7 @@ export class MicCapture {
       if (this.quietMs > 160) this.voicedMs = 0;
     }
     // with the neural VAD a pause is recognised quickly; the turn manager decides whether it ends the turn
-    const nowSpeaking = this.speaking ? this.quietMs < (this.vad ? 400 : 600) : this.voicedMs >= 96;
+    const nowSpeaking = this.speaking ? this.quietMs < (this.vad ? 300 : 600) : this.voicedMs >= 96;
     if (nowSpeaking !== this.speaking) {
       this.speaking = nowSpeaking;
       this.cb.onSpeech?.(nowSpeaking);

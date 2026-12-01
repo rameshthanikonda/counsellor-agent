@@ -125,6 +125,24 @@ function deviceVoice(lang: VoiceLang): SpeechSynthesisVoice | undefined {
   return voices.sort((a, b) => score(b) - score(a))[0];
 }
 
+/** The standard voice speaks with the same kind of voice the person chose for Nova (female or male). */
+function novaReaderVoice(): string | undefined {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i) || "";
+      if (!k.startsWith("cc_live_prefs:")) continue;
+      const v = (JSON.parse(localStorage.getItem(k) || "{}") as { voice?: string }).voice;
+      if (!v) continue;
+      if (["Charon", "Aoede"].includes(v)) return v;
+      if (["Orus", "Puck", "Fenrir"].includes(v)) return "Charon";
+      return "Aoede";
+    }
+  } catch {
+    // storage blocked: the app's default voice
+  }
+  return undefined;
+}
+
 export default function VoiceMode({
   onClose,
   onAsk,
@@ -409,7 +427,7 @@ export default function VoiceMode({
         const ctl = new AbortController();
         const timer = setTimeout(() => ctl.abort(), 9000);
         try {
-          const r = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: t }), signal: ctl.signal });
+          const r = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: t, voice: novaReaderVoice() }), signal: ctl.signal });
           if (!r.ok) return null;
           return URL.createObjectURL(await r.blob());
         } catch {

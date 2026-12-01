@@ -534,7 +534,26 @@ export class LiveConversation {
   /** bumps whenever the turn changes (new speech, finalised, cancelled): stale transcriptions are ignored */
   private hearSeq = 0;
   private pausedAt = 0;
-  private lastHeard: { seq: number; text: string; confidence: number } | null = null;
+  private lastHeard: { seq: number; text: string; confidence: number; spoken?: string; spokenConfidence?: number; level?: number } | null = null;
+  /** how loud this person usually is when talking to Nova (learned from their accepted turns) */
+  private voiceLevel = 0;
+
+  /** Loudness of the speech in the current turn (the louder half of its voiced frames). */
+  private turnLevel(): number {
+    const levels: number[] = [];
+    for (const c of this.turnPcm) {
+      const b = Uint8Array.from(atob(c), (ch) => ch.charCodeAt(0));
+      const v = new Int16Array(b.buffer, b.byteOffset, b.byteLength >> 1);
+      let sum = 0;
+      for (let i = 0; i < v.length; i++) sum += (v[i] / 32768) ** 2;
+      const rms = Math.sqrt(sum / Math.max(1, v.length));
+      if (rms > 0.008) levels.push(rms);
+    }
+    if (levels.length < 5) return 0;
+    levels.sort((a, b) => b - a);
+    const top = levels.slice(0, Math.ceil(levels.length / 2));
+    return top.reduce((a, b) => a + b, 0) / top.length;
+  }
 
   private openActivity(lead?: string[]) {
     if (this.activityOpen) return;
@@ -562,12 +581,12 @@ export class LiveConversation {
     const gen = this.generation;
     void fetch(`/api/live/hear?lang=${this.lang}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: audio as BodyInit })
       .then((r) => r.json())
-      .then((j: { text?: string | null; confidence?: number; engine?: string | null; ms?: number }) => {
+      .then((j: { text?: string | null; confidence?: number; engine?: string | null; ms?: number; spoken?: string; spokenConfidence?: number }) => {
         if (this.closing || gen !== this.generation || seq !== this.hearSeq || !this.activityOpen) return;
         let text = (j.text || "").replace(/\s+/g, " ").trim();
         if (this.lang === "te")
           text = text.replace(/[ಀ-೿]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x80)).replace(/[ऀ-ॿ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x300));
-        this.lastHeard = { seq, text, confidence: Number(j.confidence || 0) };
+        this.lastHeard = { seq, text, confidence: Number(j.confidence || 0), spoken: j.spoken, spokenConfidence: Number(j.spokenConfidence || 0), level: this.turnLevel() };
         try {
           if (localStorage.getItem("liveDebug") === "1") ((window as unknown as { __liveHear: unknown[] }).__liveHear ||= []).push({ text, conf: j.confidence, engine: j.engine, ms: j.ms });
         } catch {
@@ -611,7 +630,21 @@ export class LiveConversation {
     const foreign = letters >= 3 && foreignShare(text, this.lang) >= (this.lang === "en" ? 0.5 : 0.8);
     // Deepgram is very sure about real speech in the chosen language; noise, mumbles and other languages score low
     const unsure = !text || letters < 2 || (heard?.confidence ?? 0) < (this.lang === "en" ? 0.5 : 0.35);
-    if (foreign || unsure) {
+    // which language was really spoken (strict modes): English mode ignores non-English, Hindi/Telugu ignore English
+    const spoken = (heard?.spoken || "").toLowerCase();
+    const sure = (heard?.spokenConfidence ?? 0) >= 0.75;
+    // (in English mode, a confident English transcript always wins: Indian-accented English is still English)
+    const otherLanguage =
+      sure && spoken && (this.lang === "en" ? !spoken.startsWith("en") && (heard?.confidence ?? 0) < 0.85 : spoken.startsWith("en"));
+    // a voice much quieter than theirs is someone/something else in the room (TV, other people)
+    const level = heard?.level ?? 0;
+    const background = this.voiceLevel > 0 && level > 0 && level < this.voiceLevel * 0.45;
+    if (foreign || unsure || otherLanguage || background) {
+      try {
+        if (localStorage.getItem("liveDebug") === "1") ((window as unknown as { __liveDropped: unknown[] }).__liveDropped ||= []).push({ text, foreign, unsure, otherLanguage, background, level, voiceLevel: this.voiceLevel });
+      } catch {
+        // storage blocked
+      }
       if (turn) {
         turn.ignored = true;
         this.userTurn = null;
@@ -620,6 +653,7 @@ export class LiveConversation {
       if (this.state === "processing" || this.state === "interrupted") this.set("listening");
       return;
     }
+    if (level > 0) this.voiceLevel = this.voiceLevel ? this.voiceLevel * 0.7 + level * 0.3 : level;
     const t = turn || { id: uid(), role: "user" as const, text: "", at: this.turnStartedAt };
     if (!turn) this.turns.push(t);
     t.text = " " + text;
@@ -655,8 +689,10 @@ export class LiveConversation {
     const text = (heard ?? this.userTurn?.text ?? "").trim().toLowerCase();
     if (!text) return 300;
     if (/(\b(the|a|an|of|to|and|or|but|in|on|at|for|with|is|are|was|were|be|what's|whats|what|which|who|how|my|your|um+|uh+|er+|like|so|because|if|when|that|about|from|than|then|tell me|i want|i need|can you|could you)|,)$/.test(text)) return 1600;
-    if (/[.?!]$/.test(text)) return 350;
-    return text.split(/\s+/).length <= 2 ? 800 : 600;
+    if (/[.?!।]$/.test(text)) return 200; // Deepgram punctuates: a full stop or "?" means they finished
+    // Hindi/Telugu transcripts often come without punctuation: give them a little longer
+    const extra = this.lang === "en" ? 0 : 300;
+    return (text.split(/\s+/).length <= 2 ? 1300 : 450) + extra; // one or two words without a full stop: probably not done
   }
 
   private closeActivity() {

@@ -307,9 +307,9 @@ export default function RealAvatar({
         // warm by default; smiles widen with happy content, soften with concern
         a.smile = smooth(a.smile, 0.42 + emo.happy * 0.75 - emo.concern * 0.35 + (st === "listening" ? 0.12 : 0) + (speaking ? 0.05 : 0), 3, dt);
         // face bones: local x points up (lips, corners, cheeks, brows move along x); the jaw opens about z
-        setRot(bones.MJaw, 0, 0, open * 0.3 + a.round * 0.03);
-        setPos(bones.MUpperLip, open * 0.2 + a.fric * 0.08, 0, 0);
-        setPos(bones.MBottomLip, -open * 0.28 + a.closed * 0.12, 0, 0);
+        setRot(bones.MJaw, 0, 0, open * 0.36 + a.round * 0.03);
+        setPos(bones.MUpperLip, open * 0.24 + a.fric * 0.08, 0, 0);
+        setPos(bones.MBottomLip, -open * 0.34 + a.closed * 0.16, 0, 0);
         for (const [s, side] of [["L", 1], ["R", -1]] as const) {
           setPos(bones[`${s}MouthCorner`], a.smile * 0.55 + a.wide * 0.08, 0, side * (a.round * 0.25 - a.wide * 0.15 - a.smile * 0.06));
           setPos(bones[`${s}Cheek`], a.smile * 0.38, 0, 0);

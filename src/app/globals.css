@@ -449,6 +449,7 @@ button, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation
   .lv-stage, .lv-mini-enter, .lv-listening, .lv-speaking, .lv-processing { animation: none; }
 }
 .lv-caption { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
-/* Nova's portrait: a plain disc, no glow */
-.lv-portrait { border-radius: 9999px; }
-.lv-portrait-inner { background: #e9e6e2; }
+/* Nova's portrait: a rounded square with a soft studio colour behind the presenter, no glow */
+.lv-portrait { border-radius: 28px; }
+.lv-portrait-inner { background: linear-gradient(160deg, #e4ebf5 0%, #c9d6ea 55%, #aebfd9 100%); }
+.lv-portrait[data-gender="male"] .lv-portrait-inner { background: linear-gradient(160deg, #e2ecec 0%, #c6d8da 55%, #a7c0c4 100%); }

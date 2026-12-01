@@ -25,15 +25,25 @@ function keys(): string[] {
 export const deepgramConfigured = () => keys().length > 0;
 
 const rest = new Map<string, number>();
-const LANG: Record<string, string> = { en: "en-IN", hi: "hi", te: "te" };
+// Telugu: the multilingual model keeps every word (written in Devanagari, which the app maps to Telugu letters)
+const LANG: Record<string, string> = { en: "en-IN", hi: "hi", te: "multi" };
 
-export async function deepgramTranscribe(wav: Uint8Array, lang: "en" | "hi" | "te"): Promise<{ text: string; confidence: number } | null> {
-  const params = new URLSearchParams({
-    model: "nova-3",
-    language: LANG[lang] || "en-IN",
-    smart_format: "true",
-    punctuate: "true",
-  });
+/**
+ * Transcribe one turn in the call's language AND, in parallel, detect which language was really spoken, so the
+ * strict language modes can ignore other languages (Deepgram's Telugu model happily writes English speech in
+ * Telugu letters; its detector reliably separates English from Indian languages).
+ */
+export async function deepgramTranscribe(wav: Uint8Array, lang: "en" | "hi" | "te"): Promise<{ text: string; confidence: number; spoken?: string; spokenConfidence?: number } | null> {
+  const [main, detect] = await Promise.all([deepgramCall(wav, { language: LANG[lang] || "en-IN" }), deepgramCall(wav, { detect_language: "true" })]);
+  if (!main) return null;
+  return { ...main, spoken: detect?.detected, spokenConfidence: detect?.detectedConfidence };
+}
+
+async function deepgramCall(
+  wav: Uint8Array,
+  opts: Record<string, string>
+): Promise<{ text: string; confidence: number; detected?: string; detectedConfidence?: number } | null> {
+  const params = new URLSearchParams({ model: "nova-3", smart_format: "true", punctuate: "true", ...opts });
   for (const key of keys()) {
     if ((rest.get(key) || 0) > Date.now()) continue;
     try {
@@ -48,9 +58,12 @@ export async function deepgramTranscribe(wav: Uint8Array, lang: "en" | "hi" | "t
         continue;
       }
       if (!r.ok) continue;
-      const j = (await r.json()) as { results?: { channels?: { alternatives?: { transcript?: string; confidence?: number }[] }[] } };
-      const alt = j.results?.channels?.[0]?.alternatives?.[0];
-      return { text: (alt?.transcript || "").trim(), confidence: Number(alt?.confidence || 0) };
+      const j = (await r.json()) as {
+        results?: { channels?: { detected_language?: string; language_confidence?: number; alternatives?: { transcript?: string; confidence?: number }[] }[] };
+      };
+      const ch = j.results?.channels?.[0];
+      const alt = ch?.alternatives?.[0];
+      return { text: (alt?.transcript || "").trim(), confidence: Number(alt?.confidence || 0), detected: ch?.detected_language, detectedConfidence: ch?.language_confidence };
     } catch {
       // network hiccup: try the next key
     }
